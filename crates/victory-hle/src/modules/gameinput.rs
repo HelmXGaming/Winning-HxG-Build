@@ -1067,6 +1067,9 @@ pub(crate) fn module() -> HleModule {
     }
 }
 
+#[cfg(all(windows, feature = "diagnostics"))]
+mod replay;
+
 /// Host input: XInput pads, the keyboard while our process has focus.
 #[cfg(windows)]
 mod host {
@@ -1134,6 +1137,10 @@ mod host {
 
     impl Source for Host {
         fn pad(&mut self, slot: usize) -> Option<PadState> {
+            #[cfg(feature = "diagnostics")]
+            if let Some(replay) = super::replay::configured() {
+                return (slot == 0).then(|| replay.current());
+            }
             if self.empty_until[slot].is_some_and(|until| Instant::now() < until) {
                 return None;
             }
