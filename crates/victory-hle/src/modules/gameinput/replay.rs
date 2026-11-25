@@ -1,6 +1,7 @@
 //! Plays a recorded XInput trace through the guest's first gamepad slot.
 
-use std::sync::LazyLock;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::UI::Input::XboxController::XINPUT_GAMEPAD;
@@ -12,6 +13,65 @@ const HEADER: &str = "ms,slot,buttons,left_trigger,right_trigger,left_x,left_y,r
 pub(super) struct Replay {
     started: Instant,
     events: Vec<(Duration, PadState)>,
+    step: Option<Mutex<StepFile>>,
+}
+
+/// Optional local diagnostics input after the timing-sensitive replay ends.
+struct StepFile {
+    path: PathBuf,
+    last_sequence: u64,
+    next_poll: Instant,
+    pressed_until: Instant,
+    button: u32,
+}
+
+impl StepFile {
+    fn new(path: PathBuf) -> Self {
+        let now = Instant::now();
+        Self {
+            path,
+            last_sequence: 0,
+            next_poll: now,
+            pressed_until: now,
+            button: 0,
+        }
+    }
+
+    fn poll(&mut self, now: Instant) -> PadState {
+        if now >= self.next_poll && now >= self.pressed_until {
+            self.next_poll = now + Duration::from_millis(60);
+            if let Ok(text) = std::fs::read_to_string(&self.path)
+                && let Some((sequence, button)) = parse_step(&text)
+                && sequence > self.last_sequence
+            {
+                self.last_sequence = sequence;
+                self.pressed_until = now + Duration::from_millis(350);
+                self.next_poll = self.pressed_until + Duration::from_millis(60);
+                self.button = button;
+                tracing::info!(sequence, button, "controller step applied");
+            }
+        }
+        PadState {
+            buttons: if now < self.pressed_until {
+                self.button
+            } else {
+                0
+            },
+            ..PadState::default()
+        }
+    }
+}
+
+fn parse_step(text: &str) -> Option<(u64, u32)> {
+    let (sequence, button) = text.trim().split_once(',')?;
+    let button = match button {
+        "A" => super::A,
+        "B" => super::B,
+        "Down" => super::DOWN,
+        "Up" => super::UP,
+        _ => return None,
+    };
+    Some((sequence.parse().ok()?, button))
 }
 
 impl Replay {
@@ -59,6 +119,7 @@ impl Replay {
         Ok(Self {
             started: Instant::now(),
             events,
+            step: None,
         })
     }
 
@@ -70,7 +131,15 @@ impl Replay {
     }
 
     pub(super) fn current(&self) -> PadState {
-        self.at(self.started.elapsed())
+        let now = Instant::now();
+        let elapsed = now - self.started;
+        if let Some(step) = &self.step
+            && let Some((end, _)) = self.events.last()
+            && elapsed >= *end
+        {
+            return step.lock().unwrap_or_else(|e| e.into_inner()).poll(now);
+        }
+        self.at(elapsed)
     }
 }
 
@@ -81,7 +150,9 @@ pub(super) fn configured() -> Option<&'static Replay> {
             .map_err(|error| error.to_string())
             .and_then(|text| Replay::parse(&text));
         match result {
-            Ok(replay) => {
+            Ok(mut replay) => {
+                replay.step = std::env::var_os("VICTORY_PAD_STEP_FILE")
+                    .map(|path| Mutex::new(StepFile::new(PathBuf::from(path))));
                 tracing::info!(path = %path.display(), "controller replay armed");
                 Some(replay)
             }
@@ -118,5 +189,13 @@ mod tests {
     fn rejects_out_of_order_samples() {
         let trace = format!("{HEADER}\n200,0,0,0,0,0,0,0,0\n100,0,0,0,0,0,0,0,0\n");
         assert!(Replay::parse(&trace).is_err());
+    }
+
+    #[test]
+    fn accepts_only_supported_menu_steps() {
+        assert_eq!(parse_step("3,A\r\n"), Some((3, super::super::A)));
+        assert_eq!(parse_step("4,Down"), Some((4, super::super::DOWN)));
+        assert_eq!(parse_step("invalid,A"), None);
+        assert_eq!(parse_step("5,Start"), None);
     }
 }
