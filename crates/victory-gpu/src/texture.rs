@@ -19,6 +19,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Graphics::Direct3D12::*;
+use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 use crate::host::{HostList, host};
 use crate::object::This;
@@ -947,9 +949,6 @@ fn by_query() -> bool {
 /// A page that is committed and may not be read counts as not there, which
 /// is what the callers ask for: they read or write the memory next.
 fn readable(at: usize, len: usize, all: bool) -> (usize, usize) {
-    use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    const KERNEL_PAGE: usize = 4096;
     let (first, last) = (at / KERNEL_PAGE, at.saturating_add(len - 1) / KERNEL_PAGE);
     let of = last - first + 1;
     let mut there = 0;
@@ -961,20 +960,9 @@ fn readable(at: usize, len: usize, all: bool) -> (usize, usize) {
         for (i, entry) in info[..n].iter_mut().enumerate() {
             entry.VirtualAddress = ((page + i) * KERNEL_PAGE) as *mut _;
         }
-        // SAFETY: `n` entries of the size given; our own process.
-        let asked = unsafe {
-            K32QueryWorkingSetEx(
-                GetCurrentProcess(),
-                info.as_mut_ptr().cast(),
-                (n * size_of::<PSAPI_WORKING_SET_EX_INFORMATION>()) as u32,
-            )
-        } != 0;
-        for (i, entry) in info[..n].iter().enumerate() {
-            // Bit 0 of the answer: the page is in the working set.
-            // SAFETY: plain data the query filled in.
-            let valid = asked && unsafe { entry.VirtualAttributes.Flags } & 1 != 0;
-            let mut byte = [0u8];
-            if valid || crate::host::read_into(((page + i) * KERNEL_PAGE) as *const u8, &mut byte) {
+        let asked = query_pages(&mut info[..n]);
+        for entry in &info[..n] {
+            if page_readable(entry, asked) {
                 there += 1;
             } else if all {
                 return (there, of);
@@ -983,6 +971,49 @@ fn readable(at: usize, len: usize, all: bool) -> (usize, usize) {
         page += n;
     }
     (there, of)
+}
+
+const KERNEL_PAGE: usize = 4096;
+const TITLE_BLOCK: usize = 64 << 10;
+
+fn query_pages(entries: &mut [PSAPI_WORKING_SET_EX_INFORMATION]) -> bool {
+    // SAFETY: A writable slice of working-set entries for our own process.
+    unsafe {
+        K32QueryWorkingSetEx(GetCurrentProcess(), entries.as_mut_ptr().cast(), std::mem::size_of_val(entries) as u32) != 0
+    }
+}
+
+fn page_readable(entry: &PSAPI_WORKING_SET_EX_INFORMATION, queried: bool) -> bool {
+    // SAFETY: On success the query initialized the flags. Bit 0 means resident.
+    let resident = queried && unsafe { entry.VirtualAttributes.Flags } & 1 != 0;
+    resident || crate::host::read_into(entry.VirtualAddress.cast(), &mut [0u8])
+}
+
+/// Samples one kernel page per title block using one query per batch.
+fn mapped_title_blocks(start: usize, end: usize) -> u64 {
+    let mut block = start & !(TITLE_BLOCK - 1);
+    let mut there = 0;
+    // SAFETY: Plain data. The addresses used by each query are set below.
+    let mut info: [PSAPI_WORKING_SET_EX_INFORMATION; 256] = unsafe { std::mem::zeroed() };
+    while block < end {
+        let n = (end - block).div_ceil(TITLE_BLOCK).min(info.len());
+        let batch = &mut info[..n];
+        for (i, entry) in batch.iter_mut().enumerate() {
+            let lo = (block + i * TITLE_BLOCK).max(start);
+            entry.VirtualAddress = (lo & !(KERNEL_PAGE - 1)) as *mut _;
+        }
+        let queried = query_pages(batch);
+        for (i, entry) in batch.iter().enumerate() {
+            if page_readable(entry, queried) {
+                let base = block + i * TITLE_BLOCK;
+                let lo = base.max(start);
+                let hi = base.saturating_add(TITLE_BLOCK).min(end);
+                there += (hi - lo) as u64;
+            }
+        }
+        block = block.saturating_add(n * TITLE_BLOCK);
+    }
+    there
 }
 
 fn committed_by_query(at: *const u8, len: usize) -> bool {
@@ -1033,17 +1064,7 @@ pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
         // for each of its missing pages, every frame it stayed due: 1,663
         // textures "uploaded in part" kept the pass over the heap's views at
         // 90-160 ms a frame (run 81). `VICTORY_MAPPED_BY_PAGE=1`: by page.
-        const BLOCK: usize = 64 << 10;
-        let mut there = 0u64;
-        let mut block = start & !(BLOCK - 1);
-        while block < end {
-            let (lo, hi) = (block.max(start), block.saturating_add(BLOCK).min(end));
-            if readable(lo, 1, true).0 == 1 {
-                there += (hi - lo) as u64;
-            }
-            block = block.saturating_add(BLOCK);
-        }
-        return there;
+        return mapped_title_blocks(start, end);
     }
     let (mut p, mut there) = (start, 0u64);
     while p < end {
@@ -1184,6 +1205,29 @@ mod title_memory_tests {
                 assert!(bytes[HEAD..].iter().all(|&b| b == 0));
             });
             assert_ne!(VirtualFree(base.cast(), 0, MEM_RELEASE), 0);
+        }
+    }
+
+    #[test]
+    fn mapped_title_blocks_counts_sparse_batches_and_partial_edges() {
+        use super::{TITLE_BLOCK, mapped_title_blocks};
+        use windows_sys::Win32::System::Memory::*;
+
+        const BLOCKS: usize = 258;
+        let size = BLOCKS * TITLE_BLOCK;
+        // SAFETY: This test owns the reservation and frees it after the query.
+        unsafe {
+            let base = VirtualAlloc(std::ptr::null(), size, MEM_RESERVE, PAGE_NOACCESS).cast::<u8>();
+            assert!(!base.is_null());
+            for block in [0, 255, BLOCKS - 1] {
+                let address = base.add(block * TITLE_BLOCK);
+                assert_eq!(VirtualAlloc(address.cast(), TITLE_BLOCK, MEM_COMMIT, PAGE_READWRITE), address.cast());
+            }
+            let start = base as usize + 17;
+            let end = base as usize + size - 33;
+            let mapped = mapped_title_blocks(start, end);
+            assert_ne!(VirtualFree(base.cast(), 0, MEM_RELEASE), 0);
+            assert_eq!(mapped, (3 * TITLE_BLOCK - 17 - 33) as u64);
         }
     }
 

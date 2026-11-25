@@ -242,6 +242,11 @@ fn translate(container: &[u8]) -> Result<Translated, String> {
 #[cfg(windows)]
 struct Builder {
     pipelines: Vec<Arc<make::Pending>>,
+    /// How many registered pipelines the diagnostics probe has checked.
+    #[cfg(feature = "diagnostics")]
+    checked: usize,
+    #[cfg(feature = "diagnostics")]
+    probe_frame: Option<u64>,
     /// Every one of `pipelines` has a host pipeline.
     whole: bool,
     /// One could not be made.
@@ -251,6 +256,10 @@ struct Builder {
 #[cfg(windows)]
 static BUILDER: Mutex<Builder> = Mutex::new(Builder {
     pipelines: Vec::new(),
+    #[cfg(feature = "diagnostics")]
+    checked: 0,
+    #[cfg(feature = "diagnostics")]
+    probe_frame: None,
     whole: false,
     off: false,
 });
@@ -301,10 +310,41 @@ pub(crate) fn builder_off(why: &'static str) {
     }
 }
 
+#[cfg(all(windows, feature = "diagnostics"))]
+fn builder_probe() -> bool {
+    static PROBE: OnceLock<bool> = OnceLock::new();
+    *PROBE.get_or_init(|| std::env::var_os("VICTORY_BVH_PROBE").is_some_and(|v| v == "1"))
+}
+
 /// At a dispatch of a builder pipeline: whether the builder runs (see
 /// [`Builder`]).
+/// Diagnostics: `VICTORY_BVH_PROBE=1` checks the registered pipelines
+/// against the host and blocks all builder dispatches.
 #[cfg(windows)]
 pub(crate) fn builder_runs() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if builder_probe() {
+        let mut b = BUILDER.lock().unwrap_or_else(|e| e.into_inner());
+        let registered = b.pipelines.len();
+        let frame = crate::frame::current();
+        if b.checked != registered && b.probe_frame != Some(frame) {
+            b.probe_frame = Some(frame);
+            let mut missing = 0;
+            let mut pending = 0;
+            for p in &b.pipelines {
+                match make::probe_status(p) {
+                    Some(true) => (),
+                    Some(false) => missing += 1,
+                    None => pending += 1,
+                }
+            }
+            if pending == 0 {
+                tracing::info!(registered, missing, "ray-tracing builder pipeline probe; dispatch disabled");
+                b.checked = registered;
+            }
+        }
+        return false;
+    }
     static ALLOWED: OnceLock<bool> = OnceLock::new();
     if !*ALLOWED.get_or_init(|| std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1")) {
         return false;
@@ -531,6 +571,10 @@ fn hand_out(
     let builder = of_builder(&shaders);
     #[cfg(windows)]
     if builder {
+        #[cfg(feature = "diagnostics")]
+        if builder_probe() {
+            make::start_probe(&host);
+        }
         // Another stage: the group is looked at again at its next dispatch.
         let mut b = BUILDER.lock().unwrap_or_else(|e| e.into_inner());
         b.pipelines.push(host.clone());

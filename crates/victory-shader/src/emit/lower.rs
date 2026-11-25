@@ -7435,8 +7435,11 @@ impl<'a> Lower<'a> {
                         // first lane, exact when the value is the same in every lane of
                         // the console wave (the ray-tracing builder's scans read a sum of
                         // scalars this way, inside a loop whose exit is per console wave).
-                        static OWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                        if *OWN.get_or_init(|| std::env::var_os("VICTORY_FIRSTLANE_OWN").is_some_and(|v| v == "1")) {
+                        // `builder` restricts the experiment to programs with the builder's
+                        // spilled user-data layout.
+                        static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+                        let own = OWN.get_or_init(|| std::env::var("VICTORY_FIRSTLANE_OWN").unwrap_or_default());
+                        if own == "1" || own == "builder" && crate::spill::is_spilled(self.x.native) {
                             return int(self, mine);
                         }
                         need(self.cur_ir);

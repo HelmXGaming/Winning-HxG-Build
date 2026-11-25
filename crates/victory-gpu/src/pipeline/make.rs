@@ -236,6 +236,23 @@ pub(crate) fn now(p: &Arc<Pending>) -> bool {
     p.made.get().is_some_and(|made| made.is_some())
 }
 
+/// Queues a diagnostic build without falling back to compilation on the caller.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn start_probe(p: &Arc<Pending>) {
+    if p.left_out.is_none() && workers() {
+        start(p, EARLY);
+    }
+}
+
+/// Whether a diagnostic build succeeded, or `None` while it is pending.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn probe_status(p: &Pending) -> Option<bool> {
+    if p.left_out.is_some() || !workers() {
+        return Some(false);
+    }
+    p.made.get().map(Option::is_some)
+}
+
 /// Translates the containers of compute programs and makes their host
 /// pipelines, for the caches on disk; whether it has one (`None`: left out).
 pub(crate) fn warm(shaders: Vec<Arc<Shader>>) -> Option<bool> {
