@@ -320,21 +320,27 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
 ///
 /// With the switch the refresh asks for the lock without waiting. If the
 /// runtime has it, the texture is read through the kernel instead, which
-/// needs no lock: it fails if a page is not there, and then the texture is
-/// left as it is and read at its next refresh, a frame later. A read
-/// through the kernel costs about 0.6 ms a megabyte against 0.3 in place.
+/// needs no lock: it fails if a page is not there, and then the refresh
+/// waits after all and goes the way it goes without the switch (a texture
+/// only partly mapped is read around its missing pages, at most every 30
+/// frames). Leaving such a texture for its next refresh instead starved
+/// streaming textures while the runtime kept remapping: in one run the
+/// prison room's wall and window never appeared. A read through the
+/// kernel costs about 0.6 ms a megabyte against 0.3 in place.
 ///
-/// What changes for the picture: a texture that arrives while the runtime
-/// is remapping may show a frame later. It never shows partly read.
+/// What changes for the picture: nothing meant to; a fully mapped texture
+/// is read whole, never partly.
 fn no_wait() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_NO_WAIT").is_some_and(|v| v == "1"))
 }
 
 /// Since the last frame-rate line, with [`no_wait`]: refreshes that read
-/// through the kernel because title memory was being remapped, and those
-/// left for the next refresh because a page was not there.
-pub(crate) static UNLOCKED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+/// through the kernel because title memory was being remapped; those that
+/// found a page not there and waited after all (the path without the
+/// switch); and those that found a page not there and were passed over,
+/// their texture partly mapped and read within its last 30 frames.
+pub(crate) static UNLOCKED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// Since the last frame-rate line, of texture refreshes on every thread, in
 /// microseconds: waiting for the texture's own lock (another thread is
@@ -1059,10 +1065,30 @@ impl Staging {
             // Not waited for: while the runtime remaps title memory the
             // texture is read through the kernel instead, whole or not at
             // all (`no_wait`).
-            let Some(mapped) = crate::watch::title_memory_reading_now() else {
-                return self.refresh_unlocked(last, size);
-            };
-            mapped
+            match crate::watch::title_memory_reading_now() {
+                Some(mapped) => mapped,
+                None => {
+                    if let Some(read) = self.refresh_unlocked(last, size) {
+                        return read;
+                    }
+                    // A page was not there: most often a texture streaming
+                    // in, only some mips mapped. Leaving it for the next
+                    // refresh starved such textures while the runtime kept
+                    // remapping (one run: the prison room's wall and window
+                    // never came). It takes the path it takes without the
+                    // switch: wait, then the partly mapped read below. A
+                    // partly mapped texture read within its last 30 frames
+                    // would only be passed over there, so it is passed over
+                    // here without the wait.
+                    let frame = crate::frame::current();
+                    if last.partial.is_some_and(|at| frame < at + 30) {
+                        UNLOCKED[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        return 0;
+                    }
+                    UNLOCKED[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    waited(2, crate::watch::title_memory_reading)
+                }
+            }
         } else {
             waited(2, crate::watch::title_memory_reading)
         };
@@ -1173,11 +1199,9 @@ impl Staging {
 
     /// A refresh while the runtime is remapping title memory ([`no_wait`]):
     /// the texture is read through the kernel, which fails if a page of it
-    /// is not there at this moment. Then nothing is taken and the texture
-    /// is looked at again at its next refresh (what was learnt about writes
-    /// to it is forgotten, so that it is not passed over as unwritten).
-    /// Returns the bytes read.
-    fn refresh_unlocked(&self, last: &mut Last, size: usize) -> usize {
+    /// is not there at this moment. Then nothing is taken and `None` says
+    /// so; the caller decides what follows. Returns the bytes read.
+    fn refresh_unlocked(&self, last: &mut Last, size: usize) -> Option<usize> {
         use std::sync::atomic::Ordering::Relaxed;
         let read = with_read(size, |read| {
             if !crate::host::read_into(self.memory, read) {
@@ -1192,11 +1216,9 @@ impl Staging {
         });
         if read {
             UNLOCKED[0].fetch_add(1, Relaxed);
-            size
+            Some(size)
         } else {
-            UNLOCKED[1].fetch_add(1, Relaxed);
-            last.asked = 0;
-            0
+            None
         }
     }
 
