@@ -1,3 +1,17 @@
+# VIctory AMD: HelmXGaming build
+
+DexNom RayTime (below), unmodified, with a launcher: double-click **AMD Launcher.cmd**. Untested so far on a Radeon.
+
+- **Presets**: 1 Recommended (DexNom's tested profile: Series X, ray tracing, FSR 4 Quality to 4K), 2 Faster RT (FSR Performance), 3 Balanced (FSR Balanced), 4 No ray tracing (1440p), 5 Light (1080p shown at 1440p), 6 Max FPS (Series S), 7 Partial RT (still world only).
+- **C: Custom**: console, ray tracing, output, DexNom's memory settings, texture copy queue, the experimental CPU workers, stats overlay.
+- **Fitted to the PC**: shows the graphics card (and its RDNA generation), processor and memory. Ray tracing is off on RX 5000 and on NVIDIA; FSR 4 presets fall back to 1440p when AMD's provider (`amd_fidelityfx_upscaler_dx12.dll`, not included) is missing. It warns on built-in graphics, little graphics memory or RAM.
+- **W**: DexNom's shader preload (shaders and compute pipelines) before starting.
+- **G**: picks the game folder and checks that the game is all there.
+- Saves, shader cache and logs in `%LOCALAPPDATA%\victory-amd`; a DexNom Setup.cmd install's saves and cache are copied in on the first start.
+
+The FSR 4 provider goes in a `fidelityfx` folder beside the launcher, or set `VICTORY_FIDELITYFX_DIR`.
+
+---
 # DexNom RayTime (AMD)
 
 DexNom RayTime is a community fork of Marvisak's VIctory for Windows x64. It runs an Xbox Series executable from your own game installation and translates its GPU work for Direct3D 12. This is our most complete tested build so far and the source for the FSR Quality 4K baseline. Game files, executables, saves and generated shader caches stay on your own computer.
