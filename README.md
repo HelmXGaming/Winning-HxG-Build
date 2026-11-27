@@ -11,7 +11,7 @@ No game files: you need your own dump of the title's Xbox Series build v1.0.2.1.
 
 - **RT Launcher** (`RT Launcher.cmd`): seven graphics presets and a custom choice of console, resolution, DLSS mode,
   frame generation (off, 2x, 3x, 4x), frame cap, speed settings, window and Reflex. It remembers your last choice, asks
-  once for your game folder, and keeps everything in `%LOCALAPPDATA%ictory-nvidia-rt`.
+  once for your game folder, and keeps everything in `%LOCALAPPDATA%\victory-nvidia-rt`.
 - **W: warm-up**: every shader translated and every known pipeline made in the driver's cache before the game starts
   (NVIDIA's 32-lane waves, the game's own switches), so there is less stutter. It goes on where it stopped.
 - **Borderless fullscreen with F11 / Alt+Enter**, both ways while playing; the picture stays 16:9 with black bars on a
