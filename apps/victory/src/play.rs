@@ -89,6 +89,7 @@ const KEPT: &[&str] = &[
     "VICTORY_DATA_DIR",
     "VICTORY_STREAMLINE_DIR",
     "VICTORY_LOG",
+    "VICTORY_HOME",
 ];
 
 const RESOLUTIONS: [&str; 5] = ["1440", "1080to1440", "4k", "wide", "ultrawide"];
@@ -129,6 +130,10 @@ pub(crate) struct Play {
 
 /// `%LOCALAPPDATA%\victory`.
 fn home() -> Result<PathBuf> {
+    // Local: VICTORY_HOME names another folder (a launcher of its own keeps apart from the main one).
+    if let Some(named) = std::env::var_os("VICTORY_HOME").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(named));
+    }
     let base = std::env::var_os("LOCALAPPDATA").context("no %LOCALAPPDATA% to keep settings and logs in")?;
     Ok(PathBuf::from(base).join("victory"))
 }

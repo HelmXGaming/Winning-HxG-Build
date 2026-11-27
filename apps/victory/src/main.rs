@@ -6,6 +6,8 @@
 #[cfg(all(windows, target_env = "msvc", feature = "agility"))]
 mod agility;
 mod census;
+#[cfg(windows)]
+mod discord;
 mod inspect;
 #[cfg(windows)]
 mod play;
@@ -217,6 +219,7 @@ fn main() -> Result<()> {
     if let Command::Play(options) = &cli.command {
         let done = play::prepare(options).and_then(|ready| {
             victory_core::logging::init("info");
+            discord::start();
             let console = if ready.series_s { Console::SeriesS } else { Console::SeriesX };
             run::run(&ready.exe, Unimplemented::Trap, false, true, console)
         });
@@ -283,6 +286,8 @@ fn main() -> Result<()> {
             title_args,
         } => {
             victory_hle::runtime::set_title_args(title_args);
+            #[cfg(windows)]
+            discord::start();
             run::run(&exe, unimplemented, strict, execute, console)
         }
         #[cfg(all(windows, feature = "diagnostics"))]

@@ -104,7 +104,9 @@ pub(super) fn enabled(name: &str) -> bool {
 }
 
 fn fullscreen(hwnd: HWND) {
-    if !enabled("VICTORY_FULLSCREEN") {
+    // Local: fullscreen is victory-gpu's toggle (F11 / Alt+Enter, letterboxed, sharp); this
+    // stretch-at-creation is kept behind VICTORY_FULLSCREEN_OLD=1.
+    if !enabled("VICTORY_FULLSCREEN") || !enabled("VICTORY_FULLSCREEN_OLD") {
         return;
     }
     // SAFETY: this thread owns the newly created top-level window.
@@ -220,6 +222,7 @@ pub extern "system" fn CreateWindowExW(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
+    let _sharp = Sharp::enter(parent);
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
@@ -246,6 +249,7 @@ pub extern "system" fn CreateWindowExA(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
+    let _sharp = Sharp::enter(parent);
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
@@ -334,6 +338,30 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
         (f64::from(width) * scale) as i32,
         (f64::from(height) * scale) as i32,
     )
+}
+
+/// While a top-level title window is made: this thread is per-monitor DPI aware, so the window
+/// and its sizes are the screen's own pixels (sharp on a scaled display, not stretched by the
+/// system). `VICTORY_DPI_AWARE=0`: as before.
+struct Sharp(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
+
+impl Sharp {
+    fn enter(parent: HWND) -> Option<Self> {
+        use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
+        if !parent.is_null() || std::env::var("VICTORY_DPI_AWARE").is_ok_and(|v| v.trim() == "0") {
+            return None;
+        }
+        // SAFETY: this thread's own awareness, put back on drop.
+        let old = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        (!old.is_null()).then_some(Sharp(old))
+    }
+}
+
+impl Drop for Sharp {
+    fn drop(&mut self) {
+        // SAFETY: the awareness this thread had before.
+        unsafe { windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(self.0) };
+    }
 }
 
 /// Puts our procedure in front of the title's.
