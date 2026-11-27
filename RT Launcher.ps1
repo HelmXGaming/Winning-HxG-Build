@@ -172,6 +172,10 @@ function Get-Specs {
   if ($s.Gpu -match 'RTX\s*(PRO\s*)?(\d)0\d\d') {
     $s.MaxFg = switch ([int]$Matches[2]) { { $_ -ge 5 } { 4 } 4 { 2 } default { 0 } }
   } elseif ($s.Gpu -match 'RTX.*(Blackwell|50\d\d)') { $s.MaxFg = 4 } elseif ($s.Gpu -match 'RTX.*Ada') { $s.MaxFg = 2 }
+  # RTX 20 and 30: no DLSS frame generation, but AMD's FSR 3 frame generation (2x; with DLSS on, as the
+  # program needs it on Series X). The program picks it by itself there and offers AMD's files once.
+  $s.FgKind = 'DLSS'
+  if ($s.Rtx -and $s.MaxFg -eq 0) { $s.MaxFg = 2; $s.FgKind = 'FSR 3' }
   $s
 }
 $spec = Get-Specs
@@ -203,7 +207,9 @@ function Limit-ToCard($c) {
 function Get-CardNote($p) {
   $c = Limit-ToCard (@{ Dlss = $p.Dlss; Fg = $p.Fg })
   if ($c.Dlss -ne $p.Dlss) { return '  [this card: no DLSS, the game''s own upscaler]' }
-  if ([int]$c.Fg -ne [int]$p.Fg) { return $(if ([int]$c.Fg -ge 2) { "  [this card: $($c.Fg)x]" } else { '  [this card: no frame gen]' }) }
+  $by = if ($spec.FgKind -eq 'FSR 3') { ' by FSR 3' } else { '' }
+  if ([int]$c.Fg -ne [int]$p.Fg) { return $(if ([int]$c.Fg -ge 2) { "  [this card: $($c.Fg)x$by]" } else { '  [this card: no frame gen]' }) }
+  if ($by -and [int]$c.Fg -ge 2) { return "  [this card: frame gen$by]" }
   ''
 }
 $defaults = @{ Name = 'Recommended'; Console = 'x'; Res = '1440'; Dlss = 'performance'; Fg = 2; Fps = 1000
@@ -249,7 +255,7 @@ Write-Host '============================================================' -Foreg
 Write-Host '  VIctory-NVIDIA-RT' -ForegroundColor Cyan
 Write-Host '============================================================' -ForegroundColor Cyan
 $vram = if ($spec.VramGb) { " ($($spec.VramGb) GB)" } else { '' }
-$fgText = switch ($spec.MaxFg) { 4 { 'DLSS and frame generation up to 4x' } 2 { 'DLSS and 2x frame generation' } default { if ($spec.Rtx) { 'DLSS, no frame generation (needs RTX 40 or later)' } else { 'no DLSS or frame generation' } } }
+$fgText = switch ($spec.MaxFg) { 4 { 'DLSS and frame generation up to 4x' } 2 { if ($spec.FgKind -eq 'FSR 3') { 'DLSS, and 2x frame generation by AMD FSR 3 (DLSS''s needs RTX 40 or later)' } else { 'DLSS and 2x frame generation' } } default { 'no DLSS or frame generation' } }
 Write-Host "  Graphics   $($spec.Gpu)${vram}: $fgText"
 Write-Host "  Processor  $($spec.Cpu)$(if ($spec.Cores) { ", $($spec.Cores) cores / $($spec.Threads) threads" })"
 Write-Host "  Memory     $(if ($spec.RamGb) { "$($spec.RamGb) GB" } else { 'unknown' })"
@@ -410,7 +416,10 @@ Write-Host "Starting ($($c.Name)). F1 settings, F3 stats. Logs: $home2\logs" -Fo
 Write-Host 'The first minutes of a new preset stutter while its shaders are made; they are kept for next time.'
 Push-Location -LiteralPath $root
 $ErrorActionPreference = 'Continue'
-& $exe @playArgs 2>&1 | ForEach-Object { "$_" } | Select-String -NotMatch ' (DEBUG|TRACE) ' | ForEach-Object { $_.Line }
+# Straight to this window, not through a filter: `victory play` asks questions on a line of their own
+# (download NVIDIA's DLSS files? AMD's FSR 3 files? Direct3D 12's update? MFG Unlocker?), and a filter
+# would hold them back until the line ends: the start looked frozen, waiting for an answer not shown.
+& $exe @playArgs
 $code = $LASTEXITCODE
 Pop-Location
 Write-Host "VIctory-NVIDIA-RT exited (code $code)." -ForegroundColor Cyan
