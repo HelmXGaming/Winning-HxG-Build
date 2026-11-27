@@ -1,4 +1,4 @@
-# VIctory-NVIDIA-RT launcher for an RTX 5070 Laptop (12 GB) with graphics presets.
+# VIctory-NVIDIA-RT launcher with graphics presets, fitted to the PC's graphics card.
 # Start it with "RT Launcher.cmd" (double-click). Enter on the first screen starts your last choice.
 #
 # - Runs the exe built from Kemerd's VIctory-NVIDIA-RT source (target\release\victory.exe), through its own
@@ -8,16 +8,25 @@
 # - DLSS and frame generation: NVIDIA's signed Streamline files, used where they are (VICTORY_STREAMLINE_DIR,
 #   or Cyberpunk 2077's), else `victory play` looks for nvidia-sdk and offers NVIDIA's download.
 # - The game: VICTORY_GAME_DIR, victory.toml's game_dir, or asked once (kept in game-dir.txt).
-# Prison window measured on this laptop: Recommended about 18 fps rendered / 36 shown (Neptune: 11).
-param([switch]$DryRun)   # -DryRun: show the command, start nothing
+# Measured at the prison window on an RTX 5070 Laptop (12 GB): Recommended about 18 fps rendered / 36 shown.
+# -DryRun: show the command, start nothing. -TestHome: another folder for everything (testing a fresh install).
+param([switch]$DryRun, [string]$TestHome = '')
 $ErrorActionPreference = 'Stop'
+# Whatever goes wrong is shown, and the window waits, instead of closing at once.
+trap {
+  Write-Host ''
+  Write-Host "The launcher stopped: $($_.Exception.Message)" -ForegroundColor Red
+  Write-Host "  at line $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())" -ForegroundColor DarkGray
+  Read-Host 'Enter to close' | Out-Null
+  exit 3   # shown already: RT Launcher.cmd does not wait again
+}
 $root = $PSScriptRoot
 # victory.exe beside this file (the release zip), else the one built in this folder.
 $exe = Join-Path $root 'victory.exe'
 if (-not (Test-Path -LiteralPath $exe)) { $exe = Join-Path $root 'target\release\victory.exe' }
 $sl = 'D:\Games\Steam\steamapps\common\Cyberpunk 2077\bin\x64'
 $userSl = $env:VICTORY_STREAMLINE_DIR
-$home2 = Join-Path $env:LOCALAPPDATA 'victory-nvidia-rt'
+$home2 = if ($TestHome) { $TestHome } else { Join-Path $env:LOCALAPPDATA 'victory-nvidia-rt' }
 $cache = Join-Path $home2 'cache'
 $data = Join-Path $home2 'data'
 $lastFile = Join-Path $home2 'launcher-last.json'
@@ -25,7 +34,7 @@ $testCache = Join-Path $env:LOCALAPPDATA 'victory-smoke\nvidia-rt-cache'
 $testSave = Join-Path $env:LOCALAPPDATA 'victory-smoke\nvidia-rt-x-perf-fg2\data'
 $victoryData = Join-Path $env:LOCALAPPDATA 'victory\data'
 
-function Stop-WithMessage([string]$text) { Write-Host $text -ForegroundColor Red; Read-Host 'Enter to exit' | Out-Null; exit 1 }
+function Stop-WithMessage([string]$text) { Write-Host $text -ForegroundColor Red; Read-Host 'Enter to exit' | Out-Null; exit 3 }
 if (-not (Test-Path -LiteralPath $exe)) { Stop-WithMessage "Not built: $exe" }
 # The game's folder (your own dump, with game_scarlett_master.exe): VICTORY_GAME_DIR, else victory.toml's
 # game_dir in this folder, else a Victory set-up beside this one, else asked once and remembered.
@@ -45,30 +54,89 @@ if (-not (& $isGame $gameDir)) {
   $gameDir = Get-ConfigGameDir (Join-Path $sibling 'target\release\victory.exe') $sibling
 }
 while (-not (& $isGame $gameDir)) {
-  $gameDir = (Read-Host 'Folder of your own game dump (the one with game_scarlett_master.exe); Enter to exit').Trim('" ')
-  if (-not $gameDir) { exit 1 }
+  $gameDir = ([string](Read-Host 'Folder of your own game dump (the one with game_scarlett_master.exe); Enter to exit')).Trim('" ')
+  if (-not $gameDir) { exit 0 }
 }
 New-Item -ItemType Directory -Force $home2 | Out-Null
 Set-Content -LiteralPath $gameDirFile -Value $gameDir -Encoding utf8
 $game = Join-Path $gameDir 'game_scarlett_master.exe'
-if (-not $DryRun -and (Get-Process victory -ErrorAction SilentlyContinue)) { Stop-WithMessage 'Victory is already running. Close it first.' }
+if (-not $DryRun -and -not $TestHome -and (Get-Process victory -ErrorAction SilentlyContinue)) { Stop-WithMessage 'Victory is already running. Close it first.' }
+
+# ---- this PC: graphics card (and what it can do), processor, memory ----
+function Get-Specs {
+  $s = [ordered]@{ Gpu = 'unknown graphics card'; VramGb = 0; Cpu = 'unknown processor'; Cores = 0; Threads = 0; RamGb = 0
+                   Nvidia = $false; Rtx = $false; MaxFg = 0 }
+  try {
+    $cards = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.Name -notmatch 'Basic Display|Remote|Virtual|Parsec|Meta' })
+    $card = $cards | Where-Object { $_.Name -match 'NVIDIA' } | Select-Object -First 1
+    if (-not $card) { $card = $cards | Where-Object { $_.Name -match 'Radeon|AMD|Arc' } | Select-Object -First 1 }
+    if (-not $card) { $card = $cards | Select-Object -First 1 }
+    if ($card) { $s.Gpu = $card.Name.Trim() }
+  } catch {}
+  # The card's memory: nvidia-smi (comes with NVIDIA's driver), else the driver's own record (Win32's caps at 4 GB).
+  try {
+    $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+    if ($smi -and $s.Gpu -match 'NVIDIA') {
+      $line = (& $smi.Source --query-gpu=name,memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
+      if ($line -match '^(.+?),\s*(\d+)') { $s.Gpu = $Matches[1].Trim(); $s.VramGb = [Math]::Round([int]$Matches[2] / 1024) }
+    }
+    if (-not $s.VramGb) {
+      $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+      foreach ($k in Get-ChildItem $class -ErrorAction SilentlyContinue) {
+        $p = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
+        if ($p.DriverDesc -and $p.DriverDesc -eq $s.Gpu -and $p.'HardwareInformation.qwMemorySize') {
+          $s.VramGb = [Math]::Round([double]$p.'HardwareInformation.qwMemorySize' / 1GB); break
+        }
+      }
+    }
+  } catch {}
+  try {
+    $p = Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1
+    $s.Cpu = ($p.Name -replace '\s+', ' ').Trim(); $s.Cores = [int]$p.NumberOfCores; $s.Threads = [int]$p.NumberOfLogicalProcessors
+  } catch {}
+  try { $s.RamGb = [Math]::Round((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB) } catch {}
+  if (-not $s.Threads) { $s.Threads = [Environment]::ProcessorCount }
+  # (Testing: RT_LAUNCHER_TEST_GPU="name;GB" stands in for the card.)
+  if ($env:RT_LAUNCHER_TEST_GPU -match '^(.+);(\d+)$') { $s.Gpu = $Matches[1]; $s.VramGb = [int]$Matches[2] }
+  $s.Nvidia = $s.Gpu -match 'NVIDIA'
+  $s.Rtx = $s.Gpu -match 'RTX'
+  # DLSS frame generation: RTX 40 (2x) and RTX 50 (more frames from one); DLSS itself: every RTX card.
+  if ($s.Gpu -match 'RTX\s*(PRO\s*)?(\d)0\d\d') {
+    $s.MaxFg = switch ([int]$Matches[2]) { { $_ -ge 5 } { 4 } 4 { 2 } default { 0 } }
+  } elseif ($s.Gpu -match 'RTX.*(Blackwell|50\d\d)') { $s.MaxFg = 4 } elseif ($s.Gpu -match 'RTX.*Ada') { $s.MaxFg = 2 }
+  $s
+}
+$spec = Get-Specs
 
 # ---- presets: console, resolution, DLSS mode, frame generation (0 = ready, off in F1), frame cap ----
 $presets = [ordered]@{
   '1' = @{ Name = 'Recommended';  Console = 'x'; Res = '1440'; Dlss = 'performance'; Fg = 2; Fps = 1000
-           Note = 'Series X 1440p, DLSS Performance, 2x frame gen   (~18 rendered / ~36 shown)' }
+           Note = 'Series X 1440p, DLSS Performance, 2x frame gen' }
   '2' = @{ Name = 'Smoothest';    Console = 'x'; Res = '1440'; Dlss = 'performance'; Fg = 3; Fps = 1000
-           Note = 'Series X 1440p, DLSS Performance, 3x frame gen   (~18 / ~54, more lag)' }
+           Note = 'Series X 1440p, DLSS Performance, 3x frame gen (more input lag)' }
   '3' = @{ Name = 'Max FPS';      Console = 's'; Res = '1440'; Dlss = 'performance'; Fg = 4; Fps = 1000
-           Note = 'Series S, DLSS Performance, 4x frame gen         (~19 / ~76, softest picture)' }
+           Note = 'Series S, DLSS Performance, 4x frame gen (softest picture)' }
   '4' = @{ Name = 'Balanced';     Console = 'x'; Res = '1440'; Dlss = 'balanced';    Fg = 2; Fps = 1000
-           Note = 'Series X 1440p, DLSS Balanced, 2x frame gen      (a little sharper, a little slower)' }
+           Note = 'Series X 1440p, DLSS Balanced, 2x frame gen' }
   '5' = @{ Name = 'Sharpest';     Console = 'x'; Res = '1440'; Dlss = 'quality';     Fg = 2; Fps = 1000
-           Note = 'Series X 1440p, DLSS Quality, 2x frame gen       (~15 / ~30)' }
+           Note = 'Series X 1440p, DLSS Quality, 2x frame gen' }
   '6' = @{ Name = 'Low latency';  Console = 'x'; Res = '1440'; Dlss = 'performance'; Fg = 0; Fps = 1000
-           Note = 'Series X 1440p, DLSS Performance, no frame gen   (~18, most responsive)' }
+           Note = 'Series X 1440p, DLSS Performance, no frame gen (most responsive)' }
   '7' = @{ Name = 'Series S classic'; Console = 's'; Res = '1440'; Dlss = 'off'; Fg = 0; Fps = 1000
-           Note = "Series S with the game's own upscaler, no DLSS   (if DLSS gives trouble)" }
+           Note = "Series S with the game's own upscaler, no DLSS (if DLSS gives trouble)" }
+}
+# What this card can do: no DLSS without an RTX card, and frame generation no further than the card goes.
+function Limit-ToCard($c) {
+  if (-not $spec.Rtx) { $c.Dlss = 'off' }
+  if ($c.Dlss -eq 'off') { $c.Fg = 0 }
+  if ([int]$c.Fg -gt $spec.MaxFg) { $c.Fg = if ($spec.MaxFg -ge 2) { $spec.MaxFg } else { 0 } }
+  $c
+}
+function Get-CardNote($p) {
+  $c = Limit-ToCard (@{ Dlss = $p.Dlss; Fg = $p.Fg })
+  if ($c.Dlss -ne $p.Dlss) { return '  [this card: no DLSS, the game''s own upscaler]' }
+  if ([int]$c.Fg -ne [int]$p.Fg) { return $(if ([int]$c.Fg -ge 2) { "  [this card: $($c.Fg)x]" } else { '  [this card: no frame gen]' }) }
+  ''
 }
 $defaults = @{ Name = 'Recommended'; Console = 'x'; Res = '1440'; Dlss = 'performance'; Fg = 2; Fps = 1000
                Fast = $true; Window = 'full'; Reflex = 'boost' }
@@ -81,7 +149,7 @@ function Read-Last {
 function Show-Choice($c) {
   $console = if ($c.Console -eq 's') { 'Series S (1280x720 inside, faster, softer)' } else { 'Series X' }
   $res = @{ '1440' = '2560x1440'; '1080to1440' = '1920x1080 upscaled to 2560x1440'; '4k' = '3840x2160' }[[string]$c.Res]
-  $fg = if ([int]$c.Fg -ge 2) { "$($c.Fg)x (frames shown for each one rendered)" } else { 'off (F1 can switch it on)' }
+  $fg = if ([int]$c.Fg -ge 2) { "$($c.Fg)x (frames shown for each one rendered)" } elseif ($spec.MaxFg -ge 2) { 'off (F1 can switch it on)' } else { 'off (this card has none)' }
   $fps = if ([int]$c.Fps -ge 1000) { 'none' } else { "$($c.Fps)" }
   Write-Host "  Preset         $($c.Name)"
   Write-Host "  Console        $console"
@@ -105,22 +173,33 @@ function Read-Pick([string]$title, [string[]]$labels, [object[]]$values, $curren
   $current
 }
 
-$c = Read-Last
+$c = Limit-ToCard (Read-Last)
 Clear-Host
 Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host '  VIctory-NVIDIA-RT  (RTX 5070 Laptop)' -ForegroundColor Cyan
+Write-Host '  VIctory-NVIDIA-RT' -ForegroundColor Cyan
 Write-Host '============================================================' -ForegroundColor Cyan
+$vram = if ($spec.VramGb) { " ($($spec.VramGb) GB)" } else { '' }
+$fgText = switch ($spec.MaxFg) { 4 { 'DLSS and frame generation up to 4x' } 2 { 'DLSS and 2x frame generation' } default { if ($spec.Rtx) { 'DLSS, no frame generation (needs RTX 40 or later)' } else { 'no DLSS or frame generation' } } }
+Write-Host "  Graphics   $($spec.Gpu)${vram}: $fgText"
+Write-Host "  Processor  $($spec.Cpu)$(if ($spec.Cores) { ", $($spec.Cores) cores / $($spec.Threads) threads" })"
+Write-Host "  Memory     $(if ($spec.RamGb) { "$($spec.RamGb) GB" } else { 'unknown' })"
+if (-not $spec.Nvidia) { Write-Host '  This build is made for NVIDIA GeForce RTX cards; on this card it may not run well, or at all.' -ForegroundColor Yellow }
+elseif (-not $spec.Rtx) { Write-Host '  DLSS needs a GeForce RTX card: the presets use the game''s own upscaler here.' -ForegroundColor Yellow }
+if ($spec.VramGb -and $spec.VramGb -lt 10) { Write-Host "  $($spec.VramGb) GB of graphics memory is little for Series X: try Max FPS (Series S) if it stutters or crashes." -ForegroundColor Yellow }
+if ($spec.RamGb -and $spec.RamGb -lt 30) { Write-Host "  $($spec.RamGb) GB of memory: 32 GB or more is needed; it may not start or may stop part way." -ForegroundColor Yellow }
+Write-Host ''
 Write-Host 'Last choice:'
 Show-Choice $c
 Write-Host ''
 Write-Host 'Presets:'
-foreach ($k in $presets.Keys) { Write-Host ("  {0}. {1,-17} {2}" -f $k, $presets[$k].Name, $presets[$k].Note) }
+foreach ($k in $presets.Keys) { Write-Host ("  {0}. {1,-17} {2}{3}" -f $k, $presets[$k].Name, $presets[$k].Note, (Get-CardNote $presets[$k])) }
+Write-Host '  (Measured on an RTX 5070 Laptop: Recommended about 18 fps rendered, 36 shown.)' -ForegroundColor DarkGray
 Write-Host '  C. Custom: pick every setting yourself'
 Write-Host '  W. Warm up first: translate every shader and make every known pipeline, then start'
 Write-Host '     the last choice (once after an update or a new driver; can take an hour or more,'
 Write-Host '     and closing the window stops it: the next W goes on where it stopped)'
 Write-Host ''
-$a = (Read-Host 'Enter starts the last choice, or pick 1-7 / C / W').Trim()
+$a = ([string](Read-Host 'Enter starts the last choice, or pick 1-7 / C / W')).Trim()
 $warm = $a -ieq 'W'
 if ($presets.Contains($a)) {
   foreach ($k in 'Name', 'Console', 'Res', 'Dlss', 'Fg', 'Fps') { $c[$k] = $presets[$a][$k] }
@@ -131,14 +210,17 @@ if ($presets.Contains($a)) {
     $c.Res = Read-Pick 'Resolution' @('2560x1440 native', '1920x1080 upscaled to 1440 (lighter)', '3840x2160 (heavy)') @('1440', '1080to1440', '4k') $c.Res
   }
   $c.Dlss = Read-Pick 'DLSS (upscaler)' @('Performance (fastest)', 'Balanced', 'Quality', 'DLAA (no upscaling, heaviest)', "Off (the game's own upscaler)") @('performance', 'balanced', 'quality', 'dlaa', 'off') $c.Dlss
-  if ($c.Dlss -ne 'off') {
-    $c.Fg = Read-Pick 'Frame generation (needs DLSS; more = smoother, more input lag)' @('Off (ready: F1 can switch it on)', '2x', '3x', '4x') @(0, 2, 3, 4) $c.Fg
+  if ($c.Dlss -ne 'off' -and $spec.MaxFg -ge 2) {
+    $fgLabels = @('Off (ready: F1 can switch it on)', '2x', '3x', '4x') | Select-Object -First ($spec.MaxFg)
+    $fgValues = @(0, 2, 3, 4) | Select-Object -First ($spec.MaxFg)
+    $c.Fg = Read-Pick 'Frame generation (needs DLSS; more = smoother, more input lag)' $fgLabels $fgValues $c.Fg
   } else { $c.Fg = 0 }
   $c.Fps = Read-Pick 'Frame rate cap (rendered frames)' @('None', '30 (the game''s own)', '60') @(1000, 30, 60) $c.Fps
   $c.Fast = Read-Pick 'Speed settings' @('Fast (recommended: pipelines from pieces, parallel submit)', 'Plain (the official settings only)') @($true, $false) $c.Fast
   $c.Window = Read-Pick 'Window' @('Fullscreen, no border', 'Window') @('full', 'window') $c.Window
   $c.Reflex = Read-Pick 'NVIDIA Reflex (lower input lag)' @('On + boost', 'On', 'Off (still on with frame generation)') @('boost', 'on', 'off') $c.Reflex
 }
+$c = Limit-ToCard $c
 if ($DryRun) {
   $playArgs = @('play', $game, '--res', [string]$c.Res, '--dlss', [string]$c.Dlss, '--fps', [string]$c.Fps)
   if ($c.Console -eq 's') { $playArgs += '--series-s' }
@@ -151,11 +233,11 @@ try { ($c | ConvertTo-Json) | Set-Content -LiteralPath $lastFile -Encoding utf8 
 
 # ---- first start: the shader cache and save from testing (else a copy of the Victory save) ----
 if (-not (Test-Path -LiteralPath $cache)) {
-  if (Test-Path -LiteralPath $testCache) { Write-Host 'Copying the shader cache from testing (first start only)...' -ForegroundColor Cyan; Copy-Item -LiteralPath $testCache -Destination $cache -Recurse }
+  if (-not $TestHome -and (Test-Path -LiteralPath $testCache)) { Write-Host 'Copying the shader cache from testing (first start only)...' -ForegroundColor Cyan; Copy-Item -LiteralPath $testCache -Destination $cache -Recurse }
   else { New-Item -ItemType Directory -Force $cache | Out-Null }
 }
 if (-not (Test-Path -LiteralPath $data)) {
-  if (Test-Path -LiteralPath $testSave) { Copy-Item -LiteralPath $testSave -Destination $data -Recurse }
+  if (-not $TestHome -and (Test-Path -LiteralPath $testSave)) { Copy-Item -LiteralPath $testSave -Destination $data -Recurse }
   elseif (Test-Path -LiteralPath $victoryData) { Copy-Item -LiteralPath $victoryData -Destination $data -Recurse }
   else { New-Item -ItemType Directory -Force $data | Out-Null }
 }
@@ -211,29 +293,41 @@ if ($slFound) { $env:VICTORY_STREAMLINE_DIR = $slFound }
 if ($warm) {
   foreach ($k in $sets.Keys) { Set-Item "Env:$k" $sets[$k] }
   $env:VICTORY_HOST_WAVE = '32'
-  $threads = [Environment]::ProcessorCount
+  $threads = [int]$spec.Threads
+  $translators = [int][Math]::Max(1, $threads - 4)
+  $makers = [int][Math]::Max(1, [Math]::Floor($threads / 2))
+  # Progress as it comes (the program's own lines, not its log): a step can run for many minutes.
+  $show = { process { $l = "$_" -replace '\x1b\[[0-9;]*m', ''; if ($l -and $l -notmatch '^\S+\s+(INFO|DEBUG|TRACE|WARN)\s') { Write-Host "  $l" } } }
   $ErrorActionPreference = 'Continue'
-  Push-Location $root
+  Push-Location -LiteralPath $root
   Write-Host ''
-  Write-Host "[1/2] Translating every shader of the game into the cache ($([Math]::Max(1, $threads - 4)) threads)..." -ForegroundColor Cyan
-  & $exe shaders --jobs ([Math]::Max(1, $threads - 4)) 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 3
-  $shadersOk = $LASTEXITCODE -eq 0
-  if ($shadersOk) {
-    Write-Host "[2/2] Making every known pipeline in the NVIDIA driver's cache ($([Math]::Max(1, $threads / 2)) at once)..." -ForegroundColor Cyan
-    Write-Host '      (pipelines earlier runs wrote down; it goes on where it stopped if closed)'
-    & $exe warm --jobs ([Math]::Max(1, $threads / 2)) 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 3
+  Write-Host "[1/2] Translating every shader of the game into the cache ($translators threads; a few minutes)..." -ForegroundColor Cyan
+  & $exe shaders --jobs $translators 2>&1 | & $show
+  $warmOk = $LASTEXITCODE -eq 0
+  $book = Join-Path $cache 'pipelines\known-pipelines.bin'
+  if (-not $warmOk) {
+    Write-Host 'Translating the shaders stopped with an error (above).' -ForegroundColor Yellow
+  } elseif (-not (Test-Path -LiteralPath $book)) {
+    Write-Host '[2/2] No pipelines are written down yet: the game writes them down while you play. Play a while,' -ForegroundColor Yellow
+    Write-Host '      then choose W again to make them all ahead. The shaders are done.' -ForegroundColor Yellow
+  } else {
+    Write-Host "[2/2] Making every pipeline earlier runs wrote down in the NVIDIA driver's cache ($makers at once)..." -ForegroundColor Cyan
+    Write-Host '      This can take an hour or more. Closing this window stops it; the next W goes on where it stopped.'
+    & $exe warm --jobs $makers 2>&1 | & $show
+    $warmOk = $LASTEXITCODE -eq 0
+    if (-not $warmOk) { Write-Host 'Making the pipelines stopped with an error (above).' -ForegroundColor Yellow }
   }
   Pop-Location
-  if (-not $shadersOk -or $LASTEXITCODE -ne 0) { Write-Host 'The warm-up stopped with an error (above); the game starts anyway.' -ForegroundColor Yellow }
-  else { Write-Host 'Warm-up done.' -ForegroundColor Green }
+  if ($warmOk) { Write-Host 'Warm-up done.' -ForegroundColor Green }
   $ErrorActionPreference = 'Stop'
   foreach ($k in @($sets.Keys) + 'VICTORY_HOST_WAVE') { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+  if ((Read-Host 'Start the game now? [Enter = yes, N = no]') -match '^[nN]') { exit 0 }
 }
 
 Write-Host ''
 Write-Host "Starting ($($c.Name)). F1 settings, F3 stats. Logs: $home2\logs" -ForegroundColor Cyan
 Write-Host 'The first minutes of a new preset stutter while its shaders are made; they are kept for next time.'
-Push-Location $root
+Push-Location -LiteralPath $root
 $ErrorActionPreference = 'Continue'
 & $exe @playArgs 2>&1 | ForEach-Object { "$_" } | Select-String -NotMatch ' (DEBUG|TRACE) ' | ForEach-Object { $_.Line }
 $code = $LASTEXITCODE
