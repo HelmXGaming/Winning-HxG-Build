@@ -21,21 +21,24 @@ trap {
   exit 3   # shown already: AMD Launcher.cmd does not wait again
 }
 $root = $PSScriptRoot
+# Joins two parts of a path as text. (Join-Path fails when the path names a drive this PC does not have,
+# such as a D: folder on a PC with only C:.)
+function Join-Any([string]$a, [string]$b) { [IO.Path]::Combine($a, $b) }
 $programs = @('victory.exe', 'victory-play.exe', 'victory-warm.exe')
 # The programs beside this file (the release zip), else the ones built in this folder.
 $from = $root
-if (-not (Test-Path -LiteralPath (Join-Path $from 'victory-play.exe'))) { $from = Join-Path $root 'target\release' }
-$home2 = if ($TestHome) { $TestHome } else { Join-Path $env:LOCALAPPDATA 'victory-amd' }
-$dexnom = Join-Path $env:LOCALAPPDATA 'DexNom Runtime'
-$lastFile = Join-Path $home2 'launcher-last.json'
+if (-not (Test-Path -LiteralPath (Join-Any $from 'victory-play.exe'))) { $from = Join-Any $root 'target\release' }
+$home2 = if ($TestHome) { $TestHome } else { Join-Any $env:LOCALAPPDATA 'victory-amd' }
+$dexnom = Join-Any $env:LOCALAPPDATA 'DexNom Runtime'
+$lastFile = Join-Any $home2 'launcher-last.json'
 $userFfx = $env:VICTORY_FIDELITYFX_DIR
 
 function Stop-WithMessage([string]$text) { Write-Host $text -ForegroundColor Red; Read-Host 'Enter to exit' | Out-Null; exit 3 }
-foreach ($p in $programs) { if (-not (Test-Path -LiteralPath (Join-Path $from $p))) { Stop-WithMessage "Not built: $(Join-Path $from $p)" } }
+foreach ($p in $programs) { if (-not (Test-Path -LiteralPath (Join-Any $from $p))) { Stop-WithMessage "Not built: $(Join-Any $from $p)" } }
 
 # ---- the game ----
-$gameDirFile = Join-Path $home2 'game-dir.txt'
-$isGame = { param($d) $d -and (Test-Path -LiteralPath (Join-Path $d 'game_scarlett_master.exe') -PathType Leaf) }
+$gameDirFile = Join-Any $home2 'game-dir.txt'
+$isGame = { param($d) $d -and (Test-Path -LiteralPath (Join-Any $d 'game_scarlett_master.exe') -PathType Leaf) }
 # What a complete dump has: the game's exe, its archives (shaders.rpf is what W reads) and folders.
 $gameFiles = @('game_scarlett_master.exe', 'common.rpf', 'data.rpf', 'shaders.rpf', 'script.rpf', 'textures.rpf',
                'levels.rpf', 'anim.rpf', 'audio.rpf', 'movies.rpf', 'packs.rpf', 'navmeshes.rpf', 'MicrosoftGame.Config')
@@ -46,10 +49,10 @@ function Test-GameDir([string]$d) {
   if (-not $d) { return @('no folder given') }
   if (-not (Test-Path -LiteralPath $d -PathType Container)) { return @("the folder does not exist: $d") }
   foreach ($f in $gameFiles) {
-    $item = Get-Item -LiteralPath (Join-Path $d $f) -ErrorAction SilentlyContinue
+    $item = Get-Item -LiteralPath (Join-Any $d $f) -ErrorAction SilentlyContinue
     if (-not $item -or $item.PSIsContainer) { $p += "missing $f" } elseif ($item.Length -eq 0) { $p += "$f is empty (copy or extract it again)" }
   }
-  foreach ($f in $gameFolders) { if (-not (Test-Path -LiteralPath (Join-Path $d $f) -PathType Container)) { $p += "missing the $f folder" } }
+  foreach ($f in $gameFolders) { if (-not (Test-Path -LiteralPath (Join-Any $d $f) -PathType Container)) { $p += "missing the $f folder" } }
   return $p
 }
 # A folder picked one or two levels too high: the game folders below it.
@@ -102,16 +105,16 @@ function Select-GameDir([string]$current) {
 $gameDir = $null
 if (Test-Path -LiteralPath $gameDirFile) { $gameDir = [string](Get-Content -LiteralPath $gameDirFile -TotalCount 1); if ($gameDir) { $gameDir = $gameDir.Trim() } }
 if (-not (& $isGame $gameDir)) { $gameDir = $env:VICTORY_GAME_DIR }
-if (-not (& $isGame $gameDir) -and (Test-Path -LiteralPath (Join-Path $dexnom 'game-path.txt'))) {
-  $g = [string](Get-Content -LiteralPath (Join-Path $dexnom 'game-path.txt') -TotalCount 1)
-  if ($g) { $g = $g.Trim(); if (-not [IO.Path]::IsPathRooted($g)) { $g = Join-Path $dexnom $g }; $gameDir = Split-Path $g -Parent }
+if (-not (& $isGame $gameDir) -and (Test-Path -LiteralPath (Join-Any $dexnom 'game-path.txt'))) {
+  $g = [string](Get-Content -LiteralPath (Join-Any $dexnom 'game-path.txt') -TotalCount 1)
+  if ($g) { $g = $g.Trim(); if (-not [IO.Path]::IsPathRooted($g)) { $g = Join-Any $dexnom $g }; $gameDir = Split-Path $g -Parent }
 }
 if (-not (& $isGame $gameDir)) {
   Write-Host 'The game was not found.'
   $gameDir = Select-GameDir $null
   if (-not $gameDir) { exit 0 }
 } else { Save-GameDir $gameDir }
-$game = Join-Path $gameDir 'game_scarlett_master.exe'
+$game = Join-Any $gameDir 'game_scarlett_master.exe'
 if (-not $DryRun -and -not $TestHome -and (Get-Process victory, victory-play -ErrorAction SilentlyContinue)) { Stop-WithMessage 'The game is already running. Close it first.' }
 
 # ---- this PC: graphics card, processor, memory ----
@@ -158,8 +161,8 @@ function Get-Specs {
 $spec = Get-Specs
 
 # AMD's FSR 4 provider: where the user put it, else beside this file, else the launcher's folder, else DexNom's.
-$ffxDir = @($userFfx, (Join-Path $root 'fidelityfx'), (Join-Path $home2 'fidelityfx'), (Join-Path $dexnom 'fidelityfx')) |
-  Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'amd_fidelityfx_upscaler_dx12.dll')) } | Select-Object -First 1
+$ffxDir = @($userFfx, (Join-Any $root 'fidelityfx'), (Join-Any $home2 'fidelityfx'), (Join-Any $dexnom 'fidelityfx')) |
+  Where-Object { $_ -and (Test-Path -LiteralPath (Join-Any $_ 'amd_fidelityfx_upscaler_dx12.dll')) } | Select-Object -First 1
 
 # ---- presets: console, ray tracing (on / static / off), output, DexNom's memory settings, texture copy queue ----
 # Output: game = the game's own display path; 1440 = 2560x1440; 1080to1440 = 1920x1080 scene shown at 1440p;
@@ -278,7 +281,7 @@ $a = Read-Host 'Enter starts the last choice, or pick 1-7 / C / W / G'
 $a = if ($a) { "$a".Trim() } else { '' }
 if ($a -ieq 'G') {
   $picked = Select-GameDir $gameDir
-  if ($picked) { $gameDir = $picked; $game = Join-Path $gameDir 'game_scarlett_master.exe' }
+  if ($picked) { $gameDir = $picked; $game = Join-Any $gameDir 'game_scarlett_master.exe' }
   else { Write-Host ''; $problems = @(Test-GameDir $gameDir); if ($problems.Count) { $problems | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red } } else { Write-Host "  Kept, and checked: $gameDir" -ForegroundColor Green } }
   if ($DryRun) { Write-Output "DRYRUN game: $gameDir" }
   Read-Host 'Enter to go back to the menu' | Out-Null
@@ -318,24 +321,24 @@ if ($DryRun) {
 New-Item -ItemType Directory -Force $home2 | Out-Null
 try { ($c | ConvertTo-Json) | Set-Content -LiteralPath $lastFile -Encoding utf8 } catch {}
 foreach ($p in $programs) {
-  $src = Join-Path $from $p; $dst = Join-Path $home2 $p
+  $src = Join-Any $from $p; $dst = Join-Any $home2 $p
   if (-not (Test-Path -LiteralPath $dst) -or (Get-FileHash -LiteralPath $src).Hash -ne (Get-FileHash -LiteralPath $dst).Hash) {
     Copy-Item -LiteralPath $src -Destination $dst -Force
   }
 }
-Set-Content -LiteralPath (Join-Path $home2 'game-path.txt') -Value $game -Encoding utf8
+Set-Content -LiteralPath (Join-Any $home2 'game-path.txt') -Value $game -Encoding utf8
 # First start: a DexNom Setup.cmd install's saves and shader cache, if there is one.
 foreach ($sub in 'state', 'cache') {
-  $mine = Join-Path $home2 $sub; $theirs = Join-Path $dexnom $sub
+  $mine = Join-Any $home2 $sub; $theirs = Join-Any $dexnom $sub
   if (-not $TestHome -and -not (Test-Path -LiteralPath $mine) -and (Test-Path -LiteralPath $theirs)) {
     Write-Host "Copying the DexNom install's $sub (first start only)..." -ForegroundColor Cyan
     Copy-Item -LiteralPath $theirs -Destination $mine -Recurse
   }
 }
-Remove-Item -LiteralPath (Join-Path $home2 'state\launcher.lock') -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Any $home2 'state\launcher.lock') -ErrorAction SilentlyContinue
 
 Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item "Env:$($_.Name)" }
-if ($ffxDir -and $ffxDir -ne (Join-Path $home2 'fidelityfx')) { $env:VICTORY_FIDELITYFX_DIR = $ffxDir }
+if ($ffxDir -and $ffxDir -ne (Join-Any $home2 'fidelityfx')) { $env:VICTORY_FIDELITYFX_DIR = $ffxDir }
 $env:VICTORY_DEBUG_HUD = $(if ($c.Hud) { '1' } else { '0' })
 if ($c.Workers) { $env:VICTORY_FILL_WORKERS = '4'; $env:VICTORY_PARALLEL_PRELUDES = '1' }
 
@@ -345,7 +348,7 @@ if ($warm) {
   Write-Host 'Translating the game''s shaders and making its compute pipelines (several minutes)...' -ForegroundColor Cyan
   $ErrorActionPreference = 'Continue'
   Push-Location -LiteralPath $home2
-  & (Join-Path $home2 'victory-warm.exe') @playArgs $game 2>&1 | ForEach-Object {
+  & (Join-Any $home2 'victory-warm.exe') @playArgs $game 2>&1 | ForEach-Object {
     $l = "$_" -replace '\x1b\[[0-9;]*m', ''
     if ($l -and $l -notmatch '^\S+\s+(INFO|DEBUG|TRACE)\s') { Write-Host "  $l" }
   }
@@ -361,8 +364,8 @@ Write-Host "Starting ($($c.Name)). The first minutes stutter while shaders are m
 Write-Host "Saves, cache and logs: $home2"
 # victory-play has no console window: it waits for the game and shows its own message if the game stops with an error.
 $quoted = @($playArgs) + @("`"$game`"")
-$p = Start-Process -FilePath (Join-Path $home2 'victory-play.exe') -ArgumentList $quoted -WorkingDirectory $home2 -Wait -PassThru
-$log = Join-Path $home2 'logs\latest.txt'
+$p = Start-Process -FilePath (Join-Any $home2 'victory-play.exe') -ArgumentList $quoted -WorkingDirectory $home2 -Wait -PassThru
+$log = Join-Any $home2 'logs\latest.txt'
 Write-Host "The game exited (code $($p.ExitCode))." -ForegroundColor Cyan
 if (Test-Path -LiteralPath $log) { Write-Host "Log: $((Get-Content -LiteralPath $log -TotalCount 1))" }
 Read-Host 'Enter to close' | Out-Null
