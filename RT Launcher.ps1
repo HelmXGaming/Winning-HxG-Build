@@ -22,31 +22,34 @@ trap {
   exit 3   # shown already: RT Launcher.cmd does not wait again
 }
 $root = $PSScriptRoot
+# Joins two parts of a path as text. (Join-Path fails when the path names a drive this PC does not have,
+# such as a D: folder on a PC with only C:.)
+function Join-Any([string]$a, [string]$b) { [IO.Path]::Combine($a, $b) }
 # victory.exe beside this file (the release zip), else the one built in this folder.
-$exe = Join-Path $root 'victory.exe'
-if (-not (Test-Path -LiteralPath $exe)) { $exe = Join-Path $root 'target\release\victory.exe' }
+$exe = Join-Any $root 'victory.exe'
+if (-not (Test-Path -LiteralPath $exe)) { $exe = Join-Any $root 'target\release\victory.exe' }
 $sl = 'D:\Games\Steam\steamapps\common\Cyberpunk 2077\bin\x64'
 $userSl = $env:VICTORY_STREAMLINE_DIR
-$home2 = if ($TestHome) { $TestHome } else { Join-Path $env:LOCALAPPDATA 'victory-nvidia-rt' }
-$cache = Join-Path $home2 'cache'
-$data = Join-Path $home2 'data'
-$lastFile = Join-Path $home2 'launcher-last.json'
-$testCache = Join-Path $env:LOCALAPPDATA 'victory-smoke\nvidia-rt-cache'
-$testSave = Join-Path $env:LOCALAPPDATA 'victory-smoke\nvidia-rt-x-perf-fg2\data'
-$victoryData = Join-Path $env:LOCALAPPDATA 'victory\data'
+$home2 = if ($TestHome) { $TestHome } else { Join-Any $env:LOCALAPPDATA 'victory-nvidia-rt' }
+$cache = Join-Any $home2 'cache'
+$data = Join-Any $home2 'data'
+$lastFile = Join-Any $home2 'launcher-last.json'
+$testCache = Join-Any $env:LOCALAPPDATA 'victory-smoke\nvidia-rt-cache'
+$testSave = Join-Any $env:LOCALAPPDATA 'victory-smoke\nvidia-rt-x-perf-fg2\data'
+$victoryData = Join-Any $env:LOCALAPPDATA 'victory\data'
 
 function Stop-WithMessage([string]$text) { Write-Host $text -ForegroundColor Red; Read-Host 'Enter to exit' | Out-Null; exit 3 }
 if (-not (Test-Path -LiteralPath $exe)) { Stop-WithMessage "Not built: $exe" }
 # The game's folder (your own dump, with game_scarlett_master.exe): VICTORY_GAME_DIR, else victory.toml's
 # game_dir in this folder, else a Victory set-up beside this one, else asked once and remembered.
-$gameDirFile = Join-Path $home2 'game-dir.txt'
+$gameDirFile = Join-Any $home2 'game-dir.txt'
 function Get-ConfigGameDir([string]$program, [string]$folder) {
   if (-not (Test-Path -LiteralPath $program)) { return $null }
   Push-Location -LiteralPath $folder
   try { $m = (& $program config 2>$null) | Select-String '^game_dir\s*:\s*(.+)$' | Select-Object -First 1 } finally { Pop-Location }
   if ($m -and $m.Matches[0].Groups[1].Value -notmatch '^\(') { $m.Matches[0].Groups[1].Value.Trim() } else { $null }
 }
-$isGame = { param($d) $d -and (Test-Path -LiteralPath (Join-Path $d 'game_scarlett_master.exe') -PathType Leaf) }
+$isGame = { param($d) $d -and (Test-Path -LiteralPath (Join-Any $d 'game_scarlett_master.exe') -PathType Leaf) }
 # What a complete dump has: the game's exe, its archives (shaders.rpf is what W translates) and folders.
 $gameFiles = @('game_scarlett_master.exe', 'common.rpf', 'data.rpf', 'shaders.rpf', 'script.rpf', 'textures.rpf',
                'levels.rpf', 'anim.rpf', 'audio.rpf', 'movies.rpf', 'packs.rpf', 'navmeshes.rpf', 'MicrosoftGame.Config')
@@ -57,10 +60,10 @@ function Test-GameDir([string]$d) {
   if (-not $d) { return @('no folder given') }
   if (-not (Test-Path -LiteralPath $d -PathType Container)) { return @("the folder does not exist: $d") }
   foreach ($f in $gameFiles) {
-    $item = Get-Item -LiteralPath (Join-Path $d $f) -ErrorAction SilentlyContinue
+    $item = Get-Item -LiteralPath (Join-Any $d $f) -ErrorAction SilentlyContinue
     if (-not $item -or $item.PSIsContainer) { $p += "missing $f" } elseif ($item.Length -eq 0) { $p += "$f is empty (copy or extract it again)" }
   }
-  foreach ($f in $gameFolders) { if (-not (Test-Path -LiteralPath (Join-Path $d $f) -PathType Container)) { $p += "missing the $f folder" } }
+  foreach ($f in $gameFolders) { if (-not (Test-Path -LiteralPath (Join-Any $d $f) -PathType Container)) { $p += "missing the $f folder" } }
   return $p
 }
 # A folder picked one or two levels too high: the game folders below it.
@@ -116,8 +119,8 @@ if (Test-Path -LiteralPath $gameDirFile) { $gameDir = [string](Get-Content -Lite
 if (-not (& $isGame $gameDir)) { $gameDir = $env:VICTORY_GAME_DIR }
 if (-not (& $isGame $gameDir)) { $gameDir = Get-ConfigGameDir $exe $root }
 if (-not (& $isGame $gameDir)) {
-  $sibling = Join-Path (Split-Path $root -Parent) 'victory-gta6'
-  $gameDir = Get-ConfigGameDir (Join-Path $sibling 'target\release\victory.exe') $sibling
+  $sibling = Join-Any (Split-Path $root -Parent) 'victory-gta6'
+  $gameDir = Get-ConfigGameDir (Join-Any $sibling 'target\release\victory.exe') $sibling
 }
 if (-not (& $isGame $gameDir)) {
   Write-Host 'The game was not found.'
@@ -127,7 +130,7 @@ if (-not (& $isGame $gameDir)) {
   New-Item -ItemType Directory -Force $home2 | Out-Null
   Set-Content -LiteralPath $gameDirFile -Value $gameDir -Encoding utf8
 }
-$game = Join-Path $gameDir 'game_scarlett_master.exe'
+$game = Join-Any $gameDir 'game_scarlett_master.exe'
 if (-not $DryRun -and -not $TestHome -and (Get-Process victory -ErrorAction SilentlyContinue)) { Stop-WithMessage 'Victory is already running. Close it first.' }
 
 # ---- this PC: graphics card (and what it can do), processor, memory ----
@@ -281,7 +284,7 @@ Write-Host ''
 $a = ([string](Read-Host 'Enter starts the last choice, or pick 1-7 / C / W / G')).Trim()
 if ($a -ieq 'G') {
   $picked = Select-GameDir $gameDir
-  if ($picked) { $gameDir = $picked; $game = Join-Path $gameDir 'game_scarlett_master.exe' }
+  if ($picked) { $gameDir = $picked; $game = Join-Any $gameDir 'game_scarlett_master.exe' }
   else { Write-Host ''; $problems = @(Test-GameDir $gameDir); if ($problems.Count) { $problems | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red } } else { Write-Host "  Kept, and checked: $gameDir" -ForegroundColor Green } }
   if ($DryRun) { Write-Output "DRYRUN game: $gameDir" }
   Read-Host 'Enter to go back to the menu' | Out-Null
@@ -356,7 +359,7 @@ if ($c.Fast) {
 foreach ($k in $sets.Keys) { $playArgs += @('--set', "$k=$($sets[$k])") }
 
 # The F1 menu's own picture choices would win over this launcher's: dropped, every other F1 choice kept.
-$menuFile = Join-Path $home2 'victory-settings.txt'
+$menuFile = Join-Any $home2 'victory-settings.txt'
 if (Test-Path -LiteralPath $menuFile) {
   $drop = '^(VICTORY_MENU_(RES|DLSS|FRAMEGEN|FPS|CONSOLE)|VICTORY_FULLSCREEN|VICTORY_REFLEX)='
   (Get-Content -LiteralPath $menuFile) | Where-Object { $_ -notmatch $drop } | Set-Content -LiteralPath $menuFile -Encoding ascii
@@ -371,7 +374,7 @@ $env:VICTORY_DATA_DIR = $data
 # victory play's own search (nvidia-sdk beside it or in its folder; it offers NVIDIA's download).
 $slFound = @($userSl, $sl,
              'C:\Program Files (x86)\Steam\steamapps\common\Cyberpunk 2077\bin\x64') |
-  Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'sl.interposer.dll')) } | Select-Object -First 1
+  Where-Object { $_ -and (Test-Path -LiteralPath (Join-Any $_ 'sl.interposer.dll')) } | Select-Object -First 1
 if ($slFound) { $env:VICTORY_STREAMLINE_DIR = $slFound }
 
 # ---- W: shaders and pipelines made ahead (after WARM_SHADERS_PIPELINES.bat) ----
@@ -391,7 +394,7 @@ if ($warm) {
   Write-Host "[1/2] Translating every shader of the game into the cache ($translators threads; a few minutes)..." -ForegroundColor Cyan
   & $exe shaders --jobs $translators 2>&1 | & $show
   $warmOk = $LASTEXITCODE -eq 0
-  $book = Join-Path $cache 'pipelines\known-pipelines.bin'
+  $book = Join-Any $cache 'pipelines\known-pipelines.bin'
   if (-not $warmOk) {
     Write-Host 'Translating the shaders stopped with an error (above).' -ForegroundColor Yellow
   } elseif (-not (Test-Path -LiteralPath $book)) {
