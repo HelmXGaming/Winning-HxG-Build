@@ -7,7 +7,8 @@
 #   Neptune launchers' folders are never written.
 # - DLSS and frame generation: NVIDIA's signed Streamline files, used where they are (VICTORY_STREAMLINE_DIR,
 #   or Cyberpunk 2077's), else `victory play` looks for nvidia-sdk and offers NVIDIA's download.
-# - The game: VICTORY_GAME_DIR, victory.toml's game_dir, or asked once (kept in game-dir.txt).
+# - The game: the folder picked with G (checked, kept in game-dir.txt), else VICTORY_GAME_DIR, else
+#   victory.toml's game_dir, else asked.
 # Measured at the prison window on an RTX 5070 Laptop (12 GB): Recommended about 18 fps rendered / 36 shown.
 # -DryRun: show the command, start nothing. -TestHome: another folder for everything (testing a fresh install).
 param([switch]$DryRun, [string]$TestHome = '')
@@ -45,20 +46,87 @@ function Get-ConfigGameDir([string]$program, [string]$folder) {
   try { $m = (& $program config 2>$null) | Select-String '^game_dir\s*:\s*(.+)$' | Select-Object -First 1 } finally { Pop-Location }
   if ($m -and $m.Matches[0].Groups[1].Value -notmatch '^\(') { $m.Matches[0].Groups[1].Value.Trim() } else { $null }
 }
-$isGame = { param($d) $d -and (Test-Path -LiteralPath (Join-Path $d 'game_scarlett_master.exe')) }
-$gameDir = $env:VICTORY_GAME_DIR
+$isGame = { param($d) $d -and (Test-Path -LiteralPath (Join-Path $d 'game_scarlett_master.exe') -PathType Leaf) }
+# What a complete dump has: the game's exe, its archives (shaders.rpf is what W translates) and folders.
+$gameFiles = @('game_scarlett_master.exe', 'common.rpf', 'data.rpf', 'shaders.rpf', 'script.rpf', 'textures.rpf',
+               'levels.rpf', 'anim.rpf', 'audio.rpf', 'movies.rpf', 'packs.rpf', 'navmeshes.rpf', 'MicrosoftGame.Config')
+$gameFolders = @('data', 'pack')
+# Checks a game folder; returns its problems (none = good).
+function Test-GameDir([string]$d) {
+  $p = @()
+  if (-not $d) { return @('no folder given') }
+  if (-not (Test-Path -LiteralPath $d -PathType Container)) { return @("the folder does not exist: $d") }
+  foreach ($f in $gameFiles) {
+    $item = Get-Item -LiteralPath (Join-Path $d $f) -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer) { $p += "missing $f" } elseif ($item.Length -eq 0) { $p += "$f is empty (copy or extract it again)" }
+  }
+  foreach ($f in $gameFolders) { if (-not (Test-Path -LiteralPath (Join-Path $d $f) -PathType Container)) { $p += "missing the $f folder" } }
+  return $p
+}
+# A folder picked one or two levels too high: the game folders below it.
+function Find-GameDirBelow([string]$d) {
+  if (-not $d -or -not (Test-Path -LiteralPath $d -PathType Container)) { return @() }
+  @(Get-ChildItem -LiteralPath $d -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+      $_.FullName; Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } } |
+    Where-Object { & $isGame $_ })
+}
+# G (and a first start with no game found): asks for the folder, checks it, keeps it in game-dir.txt.
+# Returns the folder, or $null when left with Enter.
+function Select-GameDir([string]$current) {
+  Write-Host ''
+  Write-Host 'Game folder: your own dump of the game, the folder with game_scarlett_master.exe in it.' -ForegroundColor Cyan
+  if ($current) { Write-Host "  Now: $current" }
+  while ($true) {
+    $d = ([string](Read-Host 'Folder (paste the path; Enter to leave it as it is)')).Trim().Trim('"').Trim("'").Trim()
+    if (-not $d) { return $null }
+    $d = $d.TrimEnd('\', '/')
+    if ($d -match '^[A-Za-z]:$') { $d += '\' }
+    if ((Test-Path -LiteralPath $d -PathType Leaf) -and (Split-Path $d -Leaf) -ieq 'game_scarlett_master.exe') { $d = Split-Path $d -Parent }
+    if ((Test-Path -LiteralPath $d -PathType Container) -and -not (& $isGame $d)) {
+      $below = @(Find-GameDirBelow $d)
+      if ($below.Count -eq 1) { Write-Host "  The game is one folder down: $($below[0])" -ForegroundColor Yellow; $d = $below[0] }
+      elseif ($below.Count -gt 1) { Write-Host '  More than one game folder is below that one; give one of these:' -ForegroundColor Yellow; $below | ForEach-Object { Write-Host "    $_" }; continue }
+    }
+    $problems = @(Test-GameDir $d)
+    if ($problems.Count -eq 0) {
+      $d = (Resolve-Path -LiteralPath $d).ProviderPath
+      Write-Host "  Checked: the game and all $($gameFiles.Count) of its files and both folders are there." -ForegroundColor Green
+      New-Item -ItemType Directory -Force $home2 | Out-Null
+      Set-Content -LiteralPath $gameDirFile -Value $d -Encoding utf8
+      if ($env:VICTORY_GAME_DIR -and $env:VICTORY_GAME_DIR -ne $d) { Write-Host "  (VICTORY_GAME_DIR is set to $($env:VICTORY_GAME_DIR) on this PC; this launcher now uses the folder above.)" -ForegroundColor DarkGray }
+      return $d
+    }
+    Write-Host '  That folder is not a complete game dump:' -ForegroundColor Red
+    $problems | Select-Object -First 8 | ForEach-Object { Write-Host "    - $_" -ForegroundColor Red }
+    if ($problems.Count -gt 8) { Write-Host "    ... and $($problems.Count - 8) more" -ForegroundColor Red }
+    if (& $isGame $d) {
+      if ((Read-Host '  Use it anyway? [y = yes, Enter = give another folder]') -match '^[yY]') {
+        $d = (Resolve-Path -LiteralPath $d).ProviderPath
+        New-Item -ItemType Directory -Force $home2 | Out-Null
+        Set-Content -LiteralPath $gameDirFile -Value $d -Encoding utf8
+        return $d
+      }
+    }
+  }
+}
+# Where the game is: the folder picked with G (game-dir.txt), else VICTORY_GAME_DIR, else victory.toml's
+# game_dir here, else a Victory set-up beside this one, else asked.
+$gameDir = $null
+if (Test-Path -LiteralPath $gameDirFile) { $gameDir = [string](Get-Content -LiteralPath $gameDirFile -TotalCount 1) ; if ($gameDir) { $gameDir = $gameDir.Trim() } }
+if (-not (& $isGame $gameDir)) { $gameDir = $env:VICTORY_GAME_DIR }
 if (-not (& $isGame $gameDir)) { $gameDir = Get-ConfigGameDir $exe $root }
-if (-not (& $isGame $gameDir) -and (Test-Path -LiteralPath $gameDirFile)) { $gameDir = (Get-Content -LiteralPath $gameDirFile -TotalCount 1).Trim() }
 if (-not (& $isGame $gameDir)) {
   $sibling = Join-Path (Split-Path $root -Parent) 'victory-gta6'
   $gameDir = Get-ConfigGameDir (Join-Path $sibling 'target\release\victory.exe') $sibling
 }
-while (-not (& $isGame $gameDir)) {
-  $gameDir = ([string](Read-Host 'Folder of your own game dump (the one with game_scarlett_master.exe); Enter to exit')).Trim('" ')
+if (-not (& $isGame $gameDir)) {
+  Write-Host 'The game was not found.'
+  $gameDir = Select-GameDir $null
   if (-not $gameDir) { exit 0 }
+} else {
+  New-Item -ItemType Directory -Force $home2 | Out-Null
+  Set-Content -LiteralPath $gameDirFile -Value $gameDir -Encoding utf8
 }
-New-Item -ItemType Directory -Force $home2 | Out-Null
-Set-Content -LiteralPath $gameDirFile -Value $gameDir -Encoding utf8
 $game = Join-Path $gameDir 'game_scarlett_master.exe'
 if (-not $DryRun -and -not $TestHome -and (Get-Process victory -ErrorAction SilentlyContinue)) { Stop-WithMessage 'Victory is already running. Close it first.' }
 
@@ -174,6 +242,8 @@ function Read-Pick([string]$title, [string[]]$labels, [object[]]$values, $curren
 }
 
 $c = Limit-ToCard (Read-Last)
+do {
+$gameProblems = @(Test-GameDir $gameDir)
 Clear-Host
 Write-Host '============================================================' -ForegroundColor Cyan
 Write-Host '  VIctory-NVIDIA-RT' -ForegroundColor Cyan
@@ -187,6 +257,8 @@ if (-not $spec.Nvidia) { Write-Host '  This build is made for NVIDIA GeForce RTX
 elseif (-not $spec.Rtx) { Write-Host '  DLSS needs a GeForce RTX card: the presets use the game''s own upscaler here.' -ForegroundColor Yellow }
 if ($spec.VramGb -and $spec.VramGb -lt 10) { Write-Host "  $($spec.VramGb) GB of graphics memory is little for Series X: try Max FPS (Series S) if it stutters or crashes." -ForegroundColor Yellow }
 if ($spec.RamGb -and $spec.RamGb -lt 30) { Write-Host "  $($spec.RamGb) GB of memory: 32 GB or more is needed; it may not start or may stop part way." -ForegroundColor Yellow }
+Write-Host "  Game       $gameDir"
+if ($gameProblems.Count) { Write-Host "  The game folder is not complete ($($gameProblems[0])$(if ($gameProblems.Count -gt 1) { " and $($gameProblems.Count - 1) more" })): press G to check it or pick another." -ForegroundColor Yellow }
 Write-Host ''
 Write-Host 'Last choice:'
 Show-Choice $c
@@ -198,8 +270,17 @@ Write-Host '  C. Custom: pick every setting yourself'
 Write-Host '  W. Warm up first: translate every shader and make every known pipeline, then start'
 Write-Host '     the last choice (once after an update or a new driver; can take an hour or more,'
 Write-Host '     and closing the window stops it: the next W goes on where it stopped)'
+Write-Host '  G. Game folder: pick it and check that the game is all there'
 Write-Host ''
-$a = ([string](Read-Host 'Enter starts the last choice, or pick 1-7 / C / W')).Trim()
+$a = ([string](Read-Host 'Enter starts the last choice, or pick 1-7 / C / W / G')).Trim()
+if ($a -ieq 'G') {
+  $picked = Select-GameDir $gameDir
+  if ($picked) { $gameDir = $picked; $game = Join-Path $gameDir 'game_scarlett_master.exe' }
+  else { Write-Host ''; $problems = @(Test-GameDir $gameDir); if ($problems.Count) { $problems | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red } } else { Write-Host "  Kept, and checked: $gameDir" -ForegroundColor Green } }
+  if ($DryRun) { Write-Output "DRYRUN game: $gameDir" }
+  Read-Host 'Enter to go back to the menu' | Out-Null
+}
+} while ($a -ieq 'G')
 $warm = $a -ieq 'W'
 if ($presets.Contains($a)) {
   foreach ($k in 'Name', 'Console', 'Res', 'Dlss', 'Fg', 'Fps') { $c[$k] = $presets[$a][$k] }
