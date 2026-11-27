@@ -174,6 +174,7 @@ const KEPT: &[&str] = &[
     "VICTORY_WHEEL_SCROLL_INVERT",
     "VICTORY_VEHICLE_AUTO_CENTER",
     "VICTORY_PROMPTS",
+    "VICTORY_HOME",
 ];
 
 /// A `VICTORY_...` variable (in any case, as Windows reads the names) that is not a kept path.

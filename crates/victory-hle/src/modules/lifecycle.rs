@@ -209,7 +209,9 @@ fn spawn_backdrop(hwnd: HWND, screen_w: i32, screen_h: i32) {
 }
 
 fn fullscreen(hwnd: HWND, orig_w: i32, orig_h: i32) {
-    if !enabled("VICTORY_FULLSCREEN") {
+    // Local: fullscreen is victory-gpu's toggle (F11 / Alt+Enter, letterboxed); this one at
+    // creation is kept behind VICTORY_FULLSCREEN_OLD=1.
+    if !enabled("VICTORY_FULLSCREEN") || !enabled("VICTORY_FULLSCREEN_OLD") {
         return;
     }
     ensure_dpi_aware();

@@ -60,6 +60,7 @@ pub mod frame;
 mod book;
 #[cfg(windows)]
 mod gpudetile;
+mod fullscreen;
 #[cfg(windows)]
 mod heap_marks;
 pub mod hdr;

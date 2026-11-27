@@ -17069,6 +17069,9 @@ impl Host {
             let copy = self.new_list()?;
             copy.close();
             tracing::info!(width, height, format = format.0, "presenting to a window");
+            // Alt+Enter is ours (borderless fullscreen, F11 too), not DXGI's exclusive mode.
+            let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+            crate::fullscreen::start(hwnd.0 as _, (width, height));
             self.log_video_memory("right after the swap chain is made");
             let watch = present_watch::Watch::new(&swap_chain, hwnd, picked, chain_kind);
             Ok(Presenter {
