@@ -12,7 +12,9 @@
 param([switch]$DryRun)   # -DryRun: show the command, start nothing
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$exe = Join-Path $root 'target\release\victory.exe'
+# victory.exe beside this file (the release zip), else the one built in this folder.
+$exe = Join-Path $root 'victory.exe'
+if (-not (Test-Path -LiteralPath $exe)) { $exe = Join-Path $root 'target\release\victory.exe' }
 $sl = 'D:\Games\Steam\steamapps\common\Cyberpunk 2077\bin\x64'
 $userSl = $env:VICTORY_STREAMLINE_DIR
 $home2 = Join-Path $env:LOCALAPPDATA 'victory-nvidia-rt'
@@ -114,8 +116,12 @@ Write-Host ''
 Write-Host 'Presets:'
 foreach ($k in $presets.Keys) { Write-Host ("  {0}. {1,-17} {2}" -f $k, $presets[$k].Name, $presets[$k].Note) }
 Write-Host '  C. Custom: pick every setting yourself'
+Write-Host '  W. Warm up first: translate every shader and make every known pipeline, then start'
+Write-Host '     the last choice (once after an update or a new driver; can take an hour or more,'
+Write-Host '     and closing the window stops it: the next W goes on where it stopped)'
 Write-Host ''
-$a = (Read-Host 'Enter starts the last choice, or pick 1-7 / C').Trim()
+$a = (Read-Host 'Enter starts the last choice, or pick 1-7 / C / W').Trim()
+$warm = $a -ieq 'W'
 if ($presets.Contains($a)) {
   foreach ($k in 'Name', 'Console', 'Res', 'Dlss', 'Fg', 'Fps') { $c[$k] = $presets[$a][$k] }
 } elseif ($a -ieq 'C') {
@@ -198,6 +204,31 @@ $slFound = @($userSl, $sl,
              'C:\Program Files (x86)\Steam\steamapps\common\Cyberpunk 2077\bin\x64') |
   Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'sl.interposer.dll')) } | Select-Object -First 1
 if ($slFound) { $env:VICTORY_STREAMLINE_DIR = $slFound }
+
+# ---- W: shaders and pipelines made ahead (after WARM_SHADERS_PIPELINES.bat) ----
+# With the game's own switches (the sampler table changes how pipelines are made, so the driver's cache
+# must hold them that way) and NVIDIA's 32-lane waves, as the game sets them on this card.
+if ($warm) {
+  foreach ($k in $sets.Keys) { Set-Item "Env:$k" $sets[$k] }
+  $env:VICTORY_HOST_WAVE = '32'
+  $threads = [Environment]::ProcessorCount
+  $ErrorActionPreference = 'Continue'
+  Push-Location $root
+  Write-Host ''
+  Write-Host "[1/2] Translating every shader of the game into the cache ($([Math]::Max(1, $threads - 4)) threads)..." -ForegroundColor Cyan
+  & $exe shaders --jobs ([Math]::Max(1, $threads - 4)) 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 3
+  $shadersOk = $LASTEXITCODE -eq 0
+  if ($shadersOk) {
+    Write-Host "[2/2] Making every known pipeline in the NVIDIA driver's cache ($([Math]::Max(1, $threads / 2)) at once)..." -ForegroundColor Cyan
+    Write-Host '      (pipelines earlier runs wrote down; it goes on where it stopped if closed)'
+    & $exe warm --jobs ([Math]::Max(1, $threads / 2)) 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 3
+  }
+  Pop-Location
+  if (-not $shadersOk -or $LASTEXITCODE -ne 0) { Write-Host 'The warm-up stopped with an error (above); the game starts anyway.' -ForegroundColor Yellow }
+  else { Write-Host 'Warm-up done.' -ForegroundColor Green }
+  $ErrorActionPreference = 'Stop'
+  foreach ($k in @($sets.Keys) + 'VICTORY_HOST_WAVE') { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+}
 
 Write-Host ''
 Write-Host "Starting ($($c.Name)). F1 settings, F3 stats. Logs: $home2\logs" -ForegroundColor Cyan
