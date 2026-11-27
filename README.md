@@ -1,3 +1,55 @@
+# VIctory-NVIDIA-RT: HelmXGaming build
+
+A build of [Kemerd's VIctory-NVIDIA-RT](https://github.com/Kemerd/VIctory-NVIDIA-RT) (on
+[trustno1-coder's VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA), foxhound and
+[Marvisak's VIctory](https://github.com/Marvisak/VIctory)) for NVIDIA RTX cards, tuned and tested on a gaming laptop.
+No game files: you need your own dump of the title's Xbox Series build v1.0.2.1.
+
+**Download:** [Releases](https://github.com/HelmXGaming/victory-fork/releases): unzip, double-click `RT Launcher.cmd`.
+
+### What this build adds
+
+- **RT Launcher** (`RT Launcher.cmd`): seven graphics presets and a custom choice of console, resolution, DLSS mode,
+  frame generation (off, 2x, 3x, 4x), frame cap, speed settings, window and Reflex. It remembers your last choice, asks
+  once for your game folder, and keeps everything in `%LOCALAPPDATA%ictory-nvidia-rt`.
+- **W: warm-up**: every shader translated and every known pipeline made in the driver's cache before the game starts
+  (NVIDIA's 32-lane waves, the game's own switches), so there is less stutter. It goes on where it stopped.
+- **Borderless fullscreen with F11 / Alt+Enter**, both ways while playing; the picture stays 16:9 with black bars on a
+  16:10 screen, and the taskbar steps aside.
+- **A sharp window on scaled displays**: the game's window is per-monitor DPI aware, so at 125% or 150% it is drawn at
+  the screen's own pixels instead of being enlarged and blurred (`VICTORY_DPI_AWARE=0`: as before).
+- **Discord status**: "Playing GTA VI" with the logo, the preset and the time played (`VICTORY_DISCORD=0`: off).
+- DLSS and frame generation use NVIDIA's signed files where a game already has them (Cyberpunk 2077), or
+  `VICTORY_STREAMLINE_DIR`, or NVIDIA's download.
+
+### Tested on
+
+| | |
+|---|---|
+| GPU | NVIDIA GeForce RTX 5070 Laptop GPU, 12 GB |
+| CPU | AMD Ryzen 7 7840HS (8 cores, 16 threads) |
+| RAM | 64 GB |
+| Screen | 2560x1600 at 150% scaling |
+| OS | Windows 11 |
+
+### Frame rates (prison window, frames a second)
+
+| Setup | Rendered | Shown |
+|---|---|---|
+| **Recommended: Series X 1440p, DLSS Performance, 2x frame generation** | **~18** | **~36** |
+| Series S, DLSS Performance, 2x frame generation | ~19 | ~38 |
+| Series X 1440p, DLSS Quality, no frame generation | ~15 | ~15 |
+| VIctory-NVIDIA (trustno1-coder), Series X 1440p, DLSS Quality | ~16 (head drawn see-through) | |
+| Neptune, Series S with FSR | 10.7-11 | |
+
+On this laptop the emulation itself is the limit at these settings (the card is about half busy), so a lower
+resolution adds little; frame generation is what doubles what you see.
+
+Known: some clothing glitches in the opening cutscene; the first minutes of a new preset stutter while its shaders are
+made (or run W first).
+
+---
+
 # VIctory-NVIDIA-RT
 
 A fork of [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA), released on its own:
