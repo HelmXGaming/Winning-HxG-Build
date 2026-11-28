@@ -1,6 +1,6 @@
 //! `gameinput.dll`: input devices from the host. Gamepads come from XInput
 //! (host slots 0-3) and, in the slots XInput leaves empty, from HID
-//! ([`playstation`]: DualShock 4, DualSense, DualSense Edge); while none is
+//! ([`playstation`]: DualShock 4, DualSense, DualSense Edge, Stadia controller); while none is
 //! connected, the keyboard drives one
 //! stand-in gamepad (`fallback`, its keys changeable in the F1 menu). The keyboard is a device of its own
 //! too. A poll thread turns host state into readings (a new one per change)
