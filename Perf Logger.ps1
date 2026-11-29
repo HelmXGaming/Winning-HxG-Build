@@ -49,9 +49,9 @@ $logs = [IO.Path]::Combine($VictoryHome, 'logs')
 $perf = [IO.Path]::Combine($VictoryHome, 'perf')
 
 # ---- the run's log ----
-function Get-RunLogs { @(Get-ChildItem -LiteralPath $logs -Filter 'play-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime) }
+function Get-RunLogs { @(Get-ChildItem -LiteralPath $logs -Filter '*play-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime) }
 
-# "play-20261127-185615-56608.log": the process that writes it.
+# "victory-nvidia-play-20261129-211612-2448.log" (or the older "play-..."): the process that writes it.
 function Get-LogPid([string]$path) { if ([IO.Path]::GetFileName($path) -match '-(\d+)\.log$') { [int]$Matches[1] } else { 0 } }
 
 # Waits for a run that starts after now and follows it until its process is gone and the log stops

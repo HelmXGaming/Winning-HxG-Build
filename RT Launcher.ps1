@@ -423,7 +423,7 @@ $code = $LASTEXITCODE
 Pop-Location
 Write-Host "VIctory-NVIDIA-RT exited (code $code)." -ForegroundColor Cyan
 if ($perfOn) {
-  $runLog = Get-ChildItem -LiteralPath (Join-Any $home2 'logs') -Filter 'play-*.log' -ErrorAction SilentlyContinue |
+  $runLog = Get-ChildItem -LiteralPath (Join-Any $home2 'logs') -Filter '*play-*.log' -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTime -ge $started } | Sort-Object LastWriteTime | Select-Object -Last 1
   $logger = Join-Any $PSScriptRoot 'Perf Logger.ps1'
   if ($runLog -and (Test-Path -LiteralPath $logger)) {
