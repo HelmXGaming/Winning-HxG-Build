@@ -1,0 +1,47 @@
+# Rebuilds README.md and runs/*.md from reports/*.json whenever a report comes in (the relay
+# commits each one), or by hand from the Actions tab.
+name: Report pages
+
+on:
+  push:
+    branches: [perf-reports]
+    paths: ['reports/**', 'tools/pages.py']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: report-pages
+  cancel-in-progress: false
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: perf-reports
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tools/pages.py
+      - name: Commit the pages if they changed
+        run: |
+          git add README.md runs
+          if git diff --cached --quiet; then
+            echo "pages unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Report pages: rebuilt from reports/"
+          # Another report may have landed meanwhile: rebuild on top of it.
+          for i in 1 2 3; do
+            git push && exit 0
+            git pull --rebase -X theirs origin perf-reports || git rebase --abort
+            python tools/pages.py
+            git add README.md runs
+            git diff --cached --quiet || git commit -m "Report pages: rebuilt from reports/"
+          done
+          exit 1
