@@ -25,7 +25,7 @@ No game files: you need your own dump of the title's Xbox Series build v1.0.2.1.
   the screen's own pixels instead of being enlarged and blurred (`VICTORY_DPI_AWARE=0`: as before).
 - **Perf Logger** (`Perf Logger.cmd`, or **P** in the launcher for a report after every run): sums a run's
   frame rates from the game's own log (the first minute left out) and uploads the report to this repository's
-  `perf-reports` branch through the GitHub CLI. Only numbers, hardware names and settings, no paths or names.
+  `perf-reports` branch through the project's relay (no account needed). Only numbers, hardware names and settings, no paths or names.
 - **Discord status**: "Playing GTA VI" with the logo, the preset and the time played (`VICTORY_DISCORD=0`: off).
 - DLSS and frame generation use NVIDIA's signed files where a game already has them (Cyberpunk 2077), or
   `VICTORY_STREAMLINE_DIR`, or NVIDIA's download.

@@ -283,8 +283,8 @@ Write-Host '  W. Precompile first: every shader and the pipelines earlier runs u
 Write-Host '     last choice (once after an update or a new driver; a minute or a few, and closing'
 Write-Host '     the window stops it: the next W goes on where it stopped)'
 Write-Host '  G. Game folder: pick it and check that the game is all there'
-Write-Host "  P. Performance report after each run: $(if ($perfOn) { 'ON' } else { 'off' }) (P switches it; the report is uploaded"
-Write-Host '     to the repository when the GitHub CLI is signed in)'
+Write-Host "  P. Performance report after each run: $(if ($perfOn) { 'ON' } else { 'off' }) (P switches it; reports are uploaded,"
+Write-Host '     no account needed; the first one is shown before it is sent)'
 Write-Host ''
 $a = ([string](Read-Host 'Enter starts the last choice, or pick 1-7 / C / W / G / P')).Trim()
 if ($a -ieq 'G') {
