@@ -72,6 +72,8 @@ pub const FEATURE_REFLEX: u32 = 3;
 pub const FEATURE_PCL: u32 = 4;
 pub const FEATURE_DLSS_G: u32 = 1000;
 pub const FEATURE_DLSS_RR: u32 = 1001;
+/// `sl::kFeatureDLSS_NR`, neural rendering (public in sl_core_types.h; its options header is not).
+pub const FEATURE_DLSS_NR: u32 = 1004;
 
 // Buffer types (`sl::BufferType`).
 pub const BUFFER_DEPTH: u32 = 0;
@@ -95,6 +97,12 @@ pub const BUFFER_TRANSPARENCY_LAYER: u32 = 51;
 pub const BUFFER_TRANSPARENCY_LAYER_OPACITY: u32 = 52;
 pub const BUFFER_SCREEN_SPACE_SUBSURFACE_SCATTERING_GUIDE: u32 = 58;
 pub const BUFFER_DEPTH_OF_FIELD_GUIDE: u32 = 64;
+// Neural rendering's uplift buffers (public in sl_core_types.h): the colour in, the colour out
+// (it may be the same resource as the input, an uplift in place), and an optional 4-channel
+// control mask.
+pub const BUFFER_UPLIFT_INPUT_COLOR: u32 = 70;
+pub const BUFFER_UPLIFT_OUTPUT_COLOR: u32 = 71;
+pub const BUFFER_UPLIFT_CONTROL_MASK: u32 = 72;
 
 /// The name of an `sl::BufferType`, for the log.
 pub fn buffer_name(kind: u32) -> &'static str {
@@ -120,6 +128,9 @@ pub fn buffer_name(kind: u32) -> &'static str {
         BUFFER_TRANSPARENCY_LAYER_OPACITY => "transparency layer opacity",
         BUFFER_SCREEN_SPACE_SUBSURFACE_SCATTERING_GUIDE => "subsurface scattering guide",
         BUFFER_DEPTH_OF_FIELD_GUIDE => "depth of field guide",
+        BUFFER_UPLIFT_INPUT_COLOR => "uplift input colour",
+        BUFFER_UPLIFT_OUTPUT_COLOR => "uplift output colour",
+        BUFFER_UPLIFT_CONTROL_MASK => "uplift control mask",
         _ => "?",
     }
 }
@@ -498,12 +509,15 @@ pub struct DlssdOptions {
 }
 
 impl DlssdOptions {
-    /// The header's defaults, with `mode` for an output of `output`. Both
-    /// matrices stay `INVALID_FLOAT` (the header's own default, "not
-    /// provided"): the title names no camera matrices, so none is made up.
-    /// The presets stay 0 (default): ray reconstruction has its own presets
-    /// (D, E, F) and the super resolution names would revert to default there.
-    pub fn new(mode: u32, output: [u32; 2]) -> Self {
+    /// The header's defaults, with `mode` for an output of `output` and
+    /// `preset` (`sl::DLSSDPreset`: 0 default, 4 to 6 the models D, E and F)
+    /// for every mode, as [`DlssOptions::new`] does for super resolution.
+    /// Both matrices stay `INVALID_FLOAT`, the header's own default ("not
+    /// provided"): the integration guide ties them to the specular hit
+    /// distance, which is not given here (the title's motion vectors stand
+    /// in as the specular motion vectors, the guide's other way), and the
+    /// title names no camera matrices, so none is made up.
+    pub fn new(mode: u32, output: [u32; 2], preset: u32) -> Self {
         DlssdOptions {
             base: BaseStructure::new(DLSSD_OPTIONS, 3),
             mode,
@@ -520,12 +534,12 @@ impl DlssdOptions {
             world_to_camera_view: [[INVALID_FLOAT; 4]; 4],
             camera_view_to_world: [[INVALID_FLOAT; 4]; 4],
             alpha_upscaling_enabled: FALSE,
-            dlaa_preset: 0,
-            quality_preset: 0,
-            balanced_preset: 0,
-            performance_preset: 0,
-            ultra_performance_preset: 0,
-            ultra_quality_preset: 0,
+            dlaa_preset: preset,
+            quality_preset: preset,
+            balanced_preset: preset,
+            performance_preset: preset,
+            ultra_performance_preset: preset,
+            ultra_quality_preset: preset,
         }
     }
 }
@@ -836,6 +850,16 @@ pub type SlReflexSleep = unsafe extern "C" fn(*const FrameToken) -> i32;
 pub type SlReflexGetState = unsafe extern "C" fn(*mut ReflexState) -> i32;
 pub type SlPclSetMarker = unsafe extern "C" fn(u32, *const FrameToken) -> i32;
 
+// `sl::Result` codes inspected explicitly (`result_name` lists all 40).
+pub const RESULT_OK: i32 = 0;
+pub const RESULT_DRIVER_OUT_OF_DATE: i32 = 2;
+pub const RESULT_OS_OUT_OF_DATE: i32 = 3;
+pub const RESULT_OS_DISABLED_HWS: i32 = 4;
+pub const RESULT_NO_SUPPORTED_ADAPTER_FOUND: i32 = 6;
+pub const RESULT_ADAPTER_NOT_SUPPORTED: i32 = 7;
+pub const RESULT_FEATURE_NOT_SUPPORTED: i32 = 32;
+pub const RESULT_WARN_OUT_OF_VRAM: i32 = 39;
+
 /// The name of an `sl::Result`, for the log.
 pub fn result_name(code: i32) -> &'static str {
     const NAMES: [&str; 40] = [
@@ -962,7 +986,7 @@ mod tests {
     /// The defaults ray reconstruction starts from, and the buffer names.
     #[test]
     fn ray_reconstruction_defaults_and_buffer_names() {
-        let o = DlssdOptions::new(3, [2560, 1440]);
+        let o = DlssdOptions::new(3, [2560, 1440], 0);
         assert_eq!(o.base.version, 3);
         assert_eq!(o.mode, 3);
         assert_eq!((o.output_width, o.output_height), (2560, 1440));
@@ -975,9 +999,28 @@ mod tests {
             [o.dlaa_preset, o.quality_preset, o.balanced_preset, o.performance_preset, o.ultra_performance_preset, o.ultra_quality_preset],
             [0; 6]
         );
+        // a model asked for is named for every mode
+        let f = DlssdOptions::new(3, [2560, 1440], 6);
+        assert_eq!(
+            [f.dlaa_preset, f.quality_preset, f.balanced_preset, f.performance_preset, f.ultra_performance_preset, f.ultra_quality_preset],
+            [6; 6]
+        );
         assert_eq!(buffer_name(BUFFER_ALBEDO), "diffuse albedo");
         assert_eq!(buffer_name(BUFFER_NORMAL_ROUGHNESS), "normals and roughness");
         assert_eq!(buffer_name(9999), "?");
+    }
+
+    /// Neural rendering's public declarations: the constants and their names only (its
+    /// options header is not public, so no structure is laid out).
+    #[test]
+    fn neural_rendering_constants_and_buffer_names() {
+        assert_eq!(FEATURE_DLSS_NR, 1004);
+        assert_eq!([BUFFER_UPLIFT_INPUT_COLOR, BUFFER_UPLIFT_OUTPUT_COLOR, BUFFER_UPLIFT_CONTROL_MASK], [70, 71, 72]);
+        assert_eq!(buffer_name(BUFFER_UPLIFT_INPUT_COLOR), "uplift input colour");
+        assert_eq!(buffer_name(BUFFER_UPLIFT_OUTPUT_COLOR), "uplift output colour");
+        assert_eq!(buffer_name(BUFFER_UPLIFT_CONTROL_MASK), "uplift control mask");
+        // beside Ray Reconstruction's feature id, not on it
+        assert_ne!(FEATURE_DLSS_NR, FEATURE_DLSS_RR);
     }
 
     #[test]
@@ -986,9 +1029,15 @@ mod tests {
         assert_eq!((SDK_VERSION >> 32) & 0xffff, 14);
         assert_eq!((SDK_VERSION >> 16) & 0xffff, 16);
         assert_eq!(SDK_VERSION & 0xffff, 0xfedc);
-        assert_eq!(result_name(0), "ok");
+        assert_eq!(result_name(RESULT_OK), "ok");
+        assert_eq!(result_name(RESULT_DRIVER_OUT_OF_DATE), "driver out of date");
+        assert_eq!(result_name(RESULT_OS_OUT_OF_DATE), "OS out of date");
+        assert_eq!(result_name(RESULT_OS_DISABLED_HWS), "OS hardware scheduling disabled");
+        assert_eq!(result_name(RESULT_NO_SUPPORTED_ADAPTER_FOUND), "no supported adapter found");
+        assert_eq!(result_name(RESULT_ADAPTER_NOT_SUPPORTED), "adapter not supported");
         assert_eq!(result_name(26), "missing constants");
-        assert_eq!(result_name(39), "warning: out of VRAM");
+        assert_eq!(result_name(RESULT_FEATURE_NOT_SUPPORTED), "feature not supported");
+        assert_eq!(result_name(RESULT_WARN_OUT_OF_VRAM), "warning: out of VRAM");
         assert_eq!(result_name(-1), "unknown result");
     }
 }

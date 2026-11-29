@@ -9,13 +9,13 @@
 #![allow(clippy::too_many_arguments)]
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThreadId, TerminateProcess};
 use windows_sys::Win32::UI::WindowsAndMessaging::{self as wm, HMENU};
 use windows_sys::core::{PCSTR, PCWSTR, w};
 
@@ -209,7 +209,9 @@ fn spawn_backdrop(hwnd: HWND, screen_w: i32, screen_h: i32) {
 }
 
 fn fullscreen(hwnd: HWND, orig_w: i32, orig_h: i32) {
-    if !enabled("VICTORY_FULLSCREEN") {
+    // Local: fullscreen is victory-gpu's toggle (F11 / Alt+Enter, letterboxed); this one at
+    // creation is kept behind VICTORY_FULLSCREEN_OLD=1.
+    if !enabled("VICTORY_FULLSCREEN") || !enabled("VICTORY_FULLSCREEN_OLD") {
         return;
     }
     ensure_dpi_aware();
@@ -232,19 +234,7 @@ fn fullscreen(hwnd: HWND, orig_w: i32, orig_h: i32) {
             .and_then(parse_window_limit)
             .unwrap_or_else(|| (wm::GetSystemMetrics(wm::SM_CXSCREEN), wm::GetSystemMetrics(wm::SM_CYSCREEN)));
         let (x, y, width, height) = fullscreen_box(sw, sh, cw, ch, stretch);
-        let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
-        let ex = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
-        wm::SetWindowLongW(hwnd, wm::GWL_STYLE, ((style & !wm::WS_OVERLAPPEDWINDOW) | wm::WS_POPUP) as i32);
-        wm::SetWindowLongW(hwnd, wm::GWL_EXSTYLE, (ex & !(wm::WS_EX_CLIENTEDGE | wm::WS_EX_WINDOWEDGE | wm::WS_EX_DLGMODALFRAME | wm::WS_EX_STATICEDGE)) as i32);
-        wm::SetWindowPos(
-            hwnd,
-            std::ptr::null_mut(),
-            x,
-            y,
-            width,
-            height,
-            wm::SWP_FRAMECHANGED | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE,
-        );
+        enter_borderless(hwnd, RECT { left: x, top: y, right: x + width, bottom: y + height });
         let bars = std::env::var_os("VICTORY_FULLSCREEN_BARS").is_none_or(|v| v != "0");
         if bars && cw >= 320 && ch >= 200 && (width < sw || height < sh) {
             spawn_backdrop(hwnd, sw, sh);
@@ -256,6 +246,92 @@ fn fullscreen(hwnd: HWND, orig_w: i32, orig_h: i32) {
             stretch,
             "borderless fullscreen applied"
         );
+    }
+}
+
+/// The style bits of a borderless full-screen window: no frame or title
+/// bar, `WS_POPUP`, none of the edge styles. Pure, for testing.
+fn borderless_style(style: u32, ex: u32) -> (u32, u32) {
+    (
+        (style & !wm::WS_OVERLAPPEDWINDOW) | wm::WS_POPUP,
+        ex & !(wm::WS_EX_CLIENTEDGE | wm::WS_EX_WINDOWEDGE | wm::WS_EX_DLGMODALFRAME | wm::WS_EX_STATICEDGE),
+    )
+}
+
+/// What a window was before it was made borderless: Alt+Enter goes back to it.
+struct Windowed {
+    window: usize,
+    style: u32,
+    ex: u32,
+    rect: RECT,
+}
+static WINDOWED: Mutex<Option<Windowed>> = Mutex::new(None);
+
+/// Makes `hwnd` borderless over `area` (screen coordinates), keeping what
+/// it was to go back to.
+///
+/// # Safety
+/// `hwnd` is a window of this thread.
+unsafe fn enter_borderless(hwnd: HWND, area: RECT) {
+    // SAFETY: the caller's window; local out-parameters.
+    unsafe {
+        let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
+        let ex = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
+        let mut rect = RECT::default();
+        wm::GetWindowRect(hwnd, &mut rect);
+        *WINDOWED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Windowed { window: hwnd as usize, style, ex, rect });
+        let (style, ex) = borderless_style(style, ex);
+        wm::SetWindowLongW(hwnd, wm::GWL_STYLE, style as i32);
+        wm::SetWindowLongW(hwnd, wm::GWL_EXSTYLE, ex as i32);
+        wm::SetWindowPos(hwnd, std::ptr::null_mut(), area.left, area.top, area.right - area.left, area.bottom - area.top,
+            wm::SWP_FRAMECHANGED | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+    }
+}
+
+/// Alt+Enter: borderless over the window's monitor, or back to the style and
+/// rectangle it had. The swap chain keeps its size (the title's render
+/// size); the system scales it to the window. Exclusive full screen is not used.
+/// Going back also removes the black backdrop `VICTORY_FULLSCREEN` may have
+/// put behind an aspect-fitted window.
+fn toggle_fullscreen(hwnd: HWND) {
+    use windows_sys::Win32::Graphics::Gdi as gdi;
+    // SAFETY: runs on the window's thread; local structures.
+    unsafe {
+        let saved = {
+            let mut windowed = WINDOWED.lock().unwrap_or_else(|e| e.into_inner());
+            if windowed.as_ref().is_some_and(|w| w.window == hwnd as usize) { windowed.take() } else { None }
+        };
+        if let Some(saved) = saved {
+            let backdrop = wm::RemovePropW(hwnd, BACKDROP_PROP);
+            if !backdrop.is_null() {
+                wm::DestroyWindow(backdrop);
+            }
+            wm::SetWindowLongW(hwnd, wm::GWL_STYLE, saved.style as i32);
+            wm::SetWindowLongW(hwnd, wm::GWL_EXSTYLE, saved.ex as i32);
+            let r = saved.rect;
+            wm::SetWindowPos(hwnd, std::ptr::null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top,
+                wm::SWP_FRAMECHANGED | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+            return;
+        }
+        let mut info: gdi::MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<gdi::MONITORINFO>() as u32;
+        let monitor = gdi::MonitorFromWindow(hwnd, gdi::MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() || gdi::GetMonitorInfoW(monitor, &mut info) == 0 {
+            return;
+        }
+        enter_borderless(hwnd, info.rcMonitor);
+    }
+}
+
+/// Alt+Enter as the window procedure sees it: the key's down, up or
+/// character message with Alt held (bit 29 of `lparam`). Pure, for testing.
+fn is_alt_enter(message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+    let alt = lparam & (1 << 29) != 0;
+    match message {
+        wm::WM_SYSKEYDOWN | wm::WM_SYSKEYUP => alt && wparam == VK_RETURN as usize,
+        wm::WM_SYSCHAR => alt && wparam == 0x0d,
+        _ => false,
     }
 }
 
@@ -288,13 +364,31 @@ struct MouseCapture {
 static MOUSE_CAPTURE: std::sync::LazyLock<Mutex<MouseCapture>> =
     std::sync::LazyLock::new(|| Mutex::new(MouseCapture::default()));
 
+fn mouse_capture_enabled() -> bool {
+    use super::gameinput::{Controls, controls};
+
+    match controls() {
+        Controls::Auto | Controls::Keyboard => enabled("VICTORY_MOUSE_CAPTURE"),
+        Controls::Gamepad | Controls::DualSense => false,
+    }
+}
+
+static MOUSE_DRAGGING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mouse_dragging() -> bool {
+    MOUSE_DRAGGING.load(Ordering::Relaxed)
+}
+
 fn capture_mouse(hwnd: HWND, active: bool) {
-    if !enabled("VICTORY_MOUSE_CAPTURE") { return; }
+    if super::gameinput::native_mouse_enabled() || !mouse_capture_enabled() || offscreen() { return; }
     let mut state = MOUSE_CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: runs on the window thread; local geometry, balanced cursor count.
     unsafe {
         if active && !wm::GetParent(hwnd).is_null() { return; }
-        let active = active && wm::GetForegroundWindow() == hwnd && wm::IsIconic(hwnd) == 0;
+        let active = active
+            && !MOUSE_DRAGGING.load(Ordering::Relaxed)
+            && wm::GetForegroundWindow() == hwnd
+            && wm::IsIconic(hwnd) == 0;
         if !active {
             if state.window == hwnd as usize {
                 wm::ClipCursor(std::ptr::null());
@@ -322,11 +416,16 @@ fn capture_mouse(hwnd: HWND, active: bool) {
 }
 
 pub(super) fn captured_mouse_delta() -> Option<(i64, i64)> {
-    if !enabled("VICTORY_MOUSE_CAPTURE") { return None; }
+    if super::gameinput::native_mouse_enabled() || !mouse_capture_enabled() { return None; }
     let mut state = MOUSE_CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: sampling and warping serialize with capture/focus messages.
     unsafe {
-        if state.window == 0 || wm::GetForegroundWindow() as usize != state.window { return None; }
+        if state.window == 0
+            || MOUSE_DRAGGING.load(Ordering::Relaxed)
+            || wm::GetForegroundWindow() as usize != state.window
+        {
+            return None;
+        }
         let mut point = POINT::default();
         if wm::GetCursorPos(&mut point) == 0 { state.reference = None; return None; }
         let point = (point.x, point.y);
@@ -358,9 +457,9 @@ pub extern "system" fn CreateWindowExW(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
-    let _sharp = Sharp::enter(parent);
     let (orig_w, orig_h) = (width, height);
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let (ex_style, x, y) = offscreen_at_creation(parent, ex_style, x, y);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExW(
@@ -386,9 +485,9 @@ pub extern "system" fn CreateWindowExA(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
-    let _sharp = Sharp::enter(parent);
     let (orig_w, orig_h) = (width, height);
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let (ex_style, x, y) = offscreen_at_creation(parent, ex_style, x, y);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExA(
@@ -397,6 +496,33 @@ pub extern "system" fn CreateWindowExA(
     };
     hook(hwnd, orig_w, orig_h);
     hwnd
+}
+
+/// Whether the title's window is kept off every screen
+/// (`VICTORY_WINDOW_OFFSCREEN=1`; off by default): background test runs
+/// (nothing of a test may show on the user's screen). The top-level window
+/// is made at -32000,-32000 with no taskbar button, is never activated (it
+/// does not take the keyboard from the user), and every later move of it
+/// stays there ([`window_proc`], `WM_WINDOWPOSCHANGING`, on the title's own
+/// thread, so no move from outside can lose a race with it). It is not
+/// minimized or hidden: the title renders and presents as on screen. The
+/// scripted keys (`VICTORY_KEYS`) work without focus. Fullscreen and mouse
+/// capture are skipped for it. (Port of ScarlettPort 5831360.)
+fn offscreen() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_OFFSCREEN").is_some_and(|v| v == "1"))
+}
+
+/// Where [`offscreen`] puts a window.
+const OFFSCREEN: i32 = -32000;
+
+/// [`offscreen`]: a top-level window's extended style and place at creation.
+fn offscreen_at_creation(parent: HWND, ex_style: u32, x: i32, y: i32) -> (u32, i32, i32) {
+    if !offscreen() || !parent.is_null() {
+        return (ex_style, x, y);
+    }
+    tracing::info!("the title's window is kept off the screen (VICTORY_WINDOW_OFFSCREEN=1)");
+    (ex_style | wm::WS_EX_TOOLWINDOW | wm::WS_EX_NOACTIVATE, OFFSCREEN, OFFSCREEN)
 }
 
 /// A console title sizes its window to its render target (
@@ -489,28 +615,166 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
     )
 }
 
-/// While a top-level title window is made: this thread is per-monitor DPI aware, so the window
-/// and its sizes are the screen's own pixels (sharp on a scaled display, not stretched by the
-/// system). `VICTORY_DPI_AWARE=0`: as before.
-struct Sharp(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
+/// Whether the title's windows are logged as they change (`VICTORY_PRESENT_WATCH`, the switch of
+/// the present watch in victory-gpu: on unless `=0`, read once). Window changes are few and
+/// early, and what a white start needs from this thread is when its window was made, shown,
+/// restyled and sized, and on which thread; [`WINDOW_LINES`] caps what a run can write.
+fn watch_windows() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PRESENT_WATCH").is_none_or(|v| v != "0"))
+}
 
-impl Sharp {
-    fn enter(parent: HWND) -> Option<Self> {
-        use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
-        if !parent.is_null() || std::env::var("VICTORY_DPI_AWARE").is_ok_and(|v| v.trim() == "0") {
-            return None;
-        }
-        // SAFETY: this thread's own awareness, put back on drop.
-        let old = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        (!old.is_null()).then_some(Sharp(old))
+/// The most lines of the title's windows a run writes.
+const MOST_WINDOW_LINES: u32 = 200;
+
+/// Lines of the title's windows written so far.
+static WINDOW_LINES: AtomicU32 = AtomicU32::new(0);
+
+/// What a line of the title's windows may do: be written, be the one that says the cap is
+/// reached, or be dropped. `count` is the lines asked for so far.
+#[derive(Debug, PartialEq)]
+enum Line {
+    Write,
+    Last,
+    Drop,
+}
+
+fn window_line_slot(count: &AtomicU32, most: u32) -> Line {
+    match count.fetch_add(1, Ordering::Relaxed) {
+        n if n < most => Line::Write,
+        n if n == most => Line::Last,
+        _ => Line::Drop,
     }
 }
 
-impl Drop for Sharp {
-    fn drop(&mut self) {
-        // SAFETY: the awareness this thread had before.
-        unsafe { windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(self.0) };
+/// Writes one line about the title's windows, if the watch is on and the cap is not reached.
+fn window_log(line: impl FnOnce() -> String) {
+    if !watch_windows() {
+        return;
     }
+    match window_line_slot(&WINDOW_LINES, MOST_WINDOW_LINES) {
+        Line::Write => tracing::info!("{}", line()),
+        Line::Last => tracing::info!("present watch: further window changes are not logged"),
+        Line::Drop => {}
+    }
+}
+
+/// The place a `WM_WINDOWPOSCHANGED` carries (`WINDOWPOS`).
+struct Place {
+    x: i32,
+    y: i32,
+    cx: i32,
+    cy: i32,
+    flags: u32,
+}
+
+/// What a `WINDOWPOS`' flags say was done, in words: moved, sized, z-order, shown, hidden, frame changed.
+fn place_changes(flags: u32) -> String {
+    let mut done = Vec::new();
+    if flags & wm::SWP_NOMOVE == 0 {
+        done.push("moved");
+    }
+    if flags & wm::SWP_NOSIZE == 0 {
+        done.push("sized");
+    }
+    if flags & wm::SWP_NOZORDER == 0 {
+        done.push("z-order");
+    }
+    if flags & wm::SWP_SHOWWINDOW != 0 {
+        done.push("shown");
+    }
+    if flags & wm::SWP_HIDEWINDOW != 0 {
+        done.push("hidden");
+    }
+    if flags & wm::SWP_FRAMECHANGED != 0 {
+        done.push("frame changed");
+    }
+    if done.is_empty() { "nothing".to_owned() } else { done.join(", ") }
+}
+
+/// Why a `WM_SHOWWINDOW` came (its `lparam`).
+fn show_reason(lparam: LPARAM) -> &'static str {
+    match lparam as u32 {
+        0 => "a call to ShowWindow",
+        wm::SW_PARENTCLOSING => "its parent was minimised or hidden",
+        wm::SW_OTHERZOOM => "another window was maximised",
+        wm::SW_PARENTOPENING => "its parent was restored or shown",
+        wm::SW_OTHERUNZOOM => "another window was restored",
+        _ => "another reason",
+    }
+}
+
+/// The event and details a window message says, for the log; `None` for a message that is none
+/// of the ones logged. `place` and `style` are what `lparam` points to for the messages that
+/// carry a structure there (`WINDOWPOS`; `STYLESTRUCT`'s old and new style), read by the caller.
+fn window_event(message: u32, wparam: WPARAM, lparam: LPARAM, place: Option<Place>, style: Option<(u32, u32)>) -> Option<(&'static str, String)> {
+    Some(match message {
+        wm::WM_SHOWWINDOW => (if wparam != 0 { "shown" } else { "hidden" }, format!("reason={}", show_reason(lparam))),
+        wm::WM_WINDOWPOSCHANGED => {
+            let p = place?;
+            ("placed", format!("rect=({},{},{},{}) {}", p.x, p.y, p.x + p.cx, p.y + p.cy, place_changes(p.flags)))
+        }
+        wm::WM_STYLECHANGED => {
+            let (old, new) = style?;
+            let which = if wparam as i32 == wm::GWL_EXSTYLE { "ex" } else { "style" };
+            ("restyled", format!("{which} {old:#010x} -> {new:#010x}"))
+        }
+        wm::WM_SIZE => {
+            let event = match wparam as u32 {
+                wm::SIZE_MINIMIZED => "minimised",
+                wm::SIZE_MAXIMIZED => "maximised",
+                wm::SIZE_RESTORED => "restored",
+                _ => "resized",
+            };
+            (event, format!("client={}x{}", lparam as u16, (lparam >> 16) as u16))
+        }
+        wm::WM_ACTIVATE => (if wparam as u16 != 0 { "activated" } else { "deactivated" }, "window".to_owned()),
+        wm::WM_ACTIVATEAPP => (if wparam != 0 { "activated" } else { "deactivated" }, "app".to_owned()),
+        wm::WM_DISPLAYCHANGE => ("display changed", format!("bits={} size={}x{}", wparam, lparam as u16, (lparam >> 16) as u16)),
+        wm::WM_DPICHANGED => ("dpi changed", format!("dpi={}", wparam as u16)),
+        wm::WM_NCDESTROY => ("destroyed", String::new()),
+        _ => return None,
+    })
+}
+
+/// Logs what `message` says of the title's window, before the message goes on to the title.
+/// On the title's own thread (the window's), so the time and thread are the change's own.
+fn log_window_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
+    if !watch_windows() {
+        return;
+    }
+    // Only these messages; every other is one comparison.
+    if !matches!(
+        message,
+        wm::WM_SHOWWINDOW
+            | wm::WM_WINDOWPOSCHANGED
+            | wm::WM_STYLECHANGED
+            | wm::WM_SIZE
+            | wm::WM_ACTIVATE
+            | wm::WM_ACTIVATEAPP
+            | wm::WM_DISPLAYCHANGE
+            | wm::WM_DPICHANGED
+            | wm::WM_NCDESTROY
+    ) {
+        return;
+    }
+    // SAFETY: for these two messages the system passes a pointer to a structure that lives for
+    // the call; a null or unaligned one is read as nothing and unaligned.
+    let (place, style) = unsafe {
+        let place = (message == wm::WM_WINDOWPOSCHANGED && lparam != 0)
+            .then(|| std::ptr::read_unaligned(lparam as *const wm::WINDOWPOS))
+            .map(|p| Place { x: p.x, y: p.y, cx: p.cx, cy: p.cy, flags: p.flags });
+        let style = (message == wm::WM_STYLECHANGED && lparam != 0)
+            .then(|| std::ptr::read_unaligned(lparam as *const wm::STYLESTRUCT))
+            .map(|s| (s.styleOld, s.styleNew));
+        (place, style)
+    };
+    let Some((event, details)) = window_event(message, wparam, lparam, place, style) else { return };
+    window_log(|| {
+        // SAFETY: plain queries on the window the message is for.
+        let (top_level, tid) = unsafe { (wm::GetParent(hwnd).is_null(), GetCurrentThreadId()) };
+        format!("title window {event}: hwnd={:#x} top_level={top_level} tid={tid} {details}", hwnd as usize)
+    });
 }
 
 /// Puts our procedure in front of the title's.
@@ -524,12 +788,33 @@ fn hook(hwnd: HWND, orig_w: i32, orig_h: i32) {
         let title = wm::GetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC);
         wm::SetPropW(hwnd, TITLE_PROC, title as *mut c_void);
         wm::SetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC, window_proc as *const () as isize);
-        if wm::GetParent(hwnd).is_null() {
+        // The window as it is made, before the title shows it and before `fullscreen` changes it.
+        window_log(|| {
+            let mut rect: RECT = std::mem::zeroed();
+            wm::GetWindowRect(hwnd, &mut rect);
+            format!(
+                "title window made: hwnd={:#x} parent={:#x} style={:#010x} ex={:#010x} rect=({},{},{},{}) asked={orig_w}x{orig_h} visible={} tid={}",
+                hwnd as usize,
+                wm::GetParent(hwnd) as usize,
+                wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32,
+                wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32,
+                rect.left,
+                rect.top,
+                rect.right,
+                rect.bottom,
+                wm::IsWindowVisible(hwnd) != 0,
+                GetCurrentThreadId()
+            )
+        });
+        if wm::GetParent(hwnd).is_null() && !offscreen() {
             fullscreen(hwnd, orig_w, orig_h);
             english_input();
+            super::icon::start(hwnd);
+            super::theme::apply(hwnd);
             capture_mouse(hwnd, true);
         }
     }
+    super::gameinput::register_raw_mouse(hwnd);
 }
 
 extern "system" fn window_proc(
@@ -538,8 +823,11 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // First, so each change of the window is logged as it arrives, before anything below can answer it.
+    log_window_message(hwnd, message, wparam, lparam);
     if message == wm::WM_SETCURSOR
         && (lparam as u16) == wm::HTCLIENT as u16
+        && !super::gameinput::native_mouse_enabled()
         && super::gameinput::mnk::enabled()
         && unsafe { wm::GetForegroundWindow() } == hwnd
     {
@@ -553,10 +841,124 @@ extern "system" fn window_proc(
     if message == wm::WM_SETFOCUS {
         english_input();
     }
+    // The title's own icon is let through; ours arrive the same way.
+    if message == wm::WM_SETICON && !super::icon::is_ours(lparam) {
+        tracing::debug!(big = wparam == wm::ICON_BIG as usize, "icon: the title set its own");
+    }
+    // A live theme switch: the top-level window's caption follows it.
+    // SAFETY: a plain query on our window.
+    if message == wm::WM_SETTINGCHANGE && unsafe { wm::GetParent(hwnd) }.is_null() {
+        super::theme::apply_for_setting(hwnd, lparam);
+    }
+    if message == wm::WM_MOUSEWHEEL {
+        // The wheel as WheelUp / WheelDown in the mouse and keyboard bindings.
+        super::gameinput::mnk::wheel_scroll(hwnd, ((wparam >> 16) as u16 as i16).into());
+    }
+    // A close asked of the window ends the title as the console would (`close_request`).
+    // SAFETY: the window this procedure runs for.
+    let top_level = message == wm::WM_CLOSE && unsafe { wm::GetParent(hwnd) }.is_null();
+    if let Some(why) = close_request(message, wparam, top_level) {
+        super::gameinput::on_window_unfocused(hwnd);
+        end_title(why, Box::new(|| {}));
+        return 0;
+    }
+    // Alt or F10 puts a window into menu mode: the system runs a modal menu
+    // loop on the thread that owns the window, which is the title's. The
+    // title then stops (no frames, no input) until a key ends the loop, and
+    // nothing shows it, since the window has no menu bar;
+    // the title aborts itself about half a minute later. A console has no window
+    // menu. The mouse still opens it from the title bar.
+    if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
+        return 0;
+    }
+    let f1_open = victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed);
     match message {
-        wm::WM_KILLFOCUS | wm::WM_NCDESTROY => capture_mouse(hwnd, false),
+        wm::WM_SETCURSOR => {
+            if super::gameinput::native_mouse_enabled()
+                && (lparam & 0xffff) == wm::HTCLIENT as isize
+            {
+                // SAFETY: hides cursor during live gameplay capture; restores standard
+                // arrow cursor whenever released (Map / Pause / Frontend / F1 menu).
+                unsafe {
+                    if super::gameinput::mouse_captured() {
+                        wm::SetCursor(std::ptr::null_mut());
+                    } else {
+                        wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW));
+                    }
+                }
+                return 1;
+            }
+        }
+        wm::WM_INPUT => {
+            if super::gameinput::mouse_captured() {
+                super::gameinput::on_raw_input(hwnd, lparam);
+                return 0;
+            }
+        }
+        wm::WM_KILLFOCUS => {
+            MOUSE_DRAGGING.store(false, Ordering::Relaxed);
+            capture_mouse(hwnd, false);
+            super::gameinput::on_window_unfocused(std::ptr::null_mut());
+        }
+        wm::WM_NCDESTROY => {
+            MOUSE_DRAGGING.store(false, Ordering::Relaxed);
+            capture_mouse(hwnd, false);
+            super::gameinput::on_window_unfocused(hwnd);
+        }
+        wm::WM_ENTERSIZEMOVE | wm::WM_NCLBUTTONDOWN => {
+            MOUSE_DRAGGING.store(true, Ordering::Relaxed);
+            capture_mouse(hwnd, false);
+        }
+        wm::WM_EXITSIZEMOVE => {
+            if MOUSE_DRAGGING.swap(false, Ordering::Relaxed) {
+                capture_mouse(hwnd, true);
+            }
+        }
+        wm::WM_LBUTTONDOWN => {
+            MOUSE_DRAGGING.store(false, Ordering::Relaxed);
+            capture_mouse(hwnd, true);
+            if !f1_open && super::gameinput::on_client_lbutton_down(hwnd) {
+                return 0;
+            }
+        }
+        wm::WM_LBUTTONUP => {
+            super::gameinput::on_lbutton_up();
+        }
+        wm::WM_MOUSEWHEEL => {
+            if super::gameinput::mouse_captured() {
+                let delta = ((wparam >> 16) as u16) as i16;
+                super::gameinput::on_mouse_wheel(delta);
+                return 0;
+            }
+        }
+        wm::WM_KEYDOWN if (lparam & (1 << 30)) == 0 && !f1_open => match wparam as u32 {
+            0x77 if super::gameinput::native_mouse_enabled() => {
+                // VK_F8 toggles vehicle camera auto-center bypass
+                crate::mousehook::toggle_vehicle_auto_center();
+                return 0;
+            }
+            0x78 => {
+                // VK_F9 toggles manual capture override
+                super::gameinput::toggle_user_mouse_capture(hwnd);
+                return 0;
+            }
+            0xDB if super::gameinput::native_mouse_enabled() => {
+                // '[' decreases sensitivity
+                super::gameinput::adjust_mouse_sensitivity(1.0 / 1.15);
+                return 0;
+            }
+            0xDD if super::gameinput::native_mouse_enabled() => {
+                // ']' increases sensitivity
+                super::gameinput::adjust_mouse_sensitivity(1.15);
+                return 0;
+            }
+            _ => {}
+        },
         wm::WM_ACTIVATE => {
             let active = wparam & 0xffff != wm::WA_INACTIVE as usize;
+            if !active {
+                MOUSE_DRAGGING.store(false, Ordering::Relaxed);
+            }
             capture_mouse(hwnd, active);
             if active {
                 // SAFETY: `backdrop` was stored by `spawn_backdrop` for this window.
@@ -576,23 +978,49 @@ extern "system" fn window_proc(
                 }
             }
         }
-        wm::WM_SETFOCUS | wm::WM_MOVE | wm::WM_SIZE => capture_mouse(hwnd, true),
+        wm::WM_ACTIVATEAPP if wparam == 0 => {
+            super::gameinput::on_window_unfocused(std::ptr::null_mut());
+        }
+        wm::WM_SETFOCUS => capture_mouse(hwnd, true),
+        wm::WM_MOVE | wm::WM_SIZE => {
+            if !MOUSE_DRAGGING.load(Ordering::Relaxed) {
+                capture_mouse(hwnd, true);
+            }
+            super::gameinput::refresh_cursor_clip(hwnd);
+        }
         _ => {}
     }
-    // A user close (close button, Alt+F4, window or taskbar menu); a
-    // console title never sees one, nor a WM_CLOSE from it.
-    if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize {
-        end_title("window closed", Box::new(|| {}));
+    // Alt+Enter toggles borderless full screen; the title does not see it,
+    // and the system's own switch to exclusive full screen is off
+    // (`DXGI_MWA_NO_ALT_ENTER` on every swap chain the host makes).
+    if is_alt_enter(message, wparam, lparam) {
+        // Not on key repeat (bit 30), and only for a top-level window.
+        // SAFETY: a plain query on the window of this call.
+        if message == wm::WM_SYSKEYDOWN && lparam & (1 << 30) == 0 && unsafe { wm::GetParent(hwnd) }.is_null() {
+            toggle_fullscreen(hwnd);
+        }
         return 0;
     }
-    // Alt or F10 puts a window into menu mode: the system runs a modal menu
-    // loop on the thread that owns the window, which is the title's. The
-    // title then stops (no frames, no input) until a key ends the loop, and
-    // nothing shows it, since the window has no menu bar;
-    // the title aborts itself about half a minute later. A console has no window
-    // menu. The mouse still opens it from the title bar.
-    if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
-        return 0;
+    // `VICTORY_WINDOW_OFFSCREEN`: a move of a top-level window stays off the
+    // screen, and nothing activates it.
+    if message == wm::WM_WINDOWPOSCHANGING
+        && lparam != 0
+        && offscreen()
+        // SAFETY: a plain query of the window this message is for.
+        && unsafe { wm::GetParent(hwnd) }.is_null()
+    {
+        // SAFETY: the system passes a WINDOWPOS with this message.
+        let pos = unsafe { &mut *(lparam as *mut wm::WINDOWPOS) };
+        pos.x = OFFSCREEN;
+        pos.y = OFFSCREEN;
+        pos.flags = (pos.flags & !wm::SWP_NOMOVE) | wm::SWP_NOACTIVATE;
+    }
+    // CONTROLS GAMEPAD (or AUTO without MOUSE AND KEYBOARD): the title gets no key, character
+    // or mouse message either. It took those as "a keyboard is in use" and showed its key
+    // prompts, although it was given no keyboard device (`gameinput::pads_only`).
+    if super::gameinput::pads_only() && keys_or_mouse(message) {
+        // SAFETY: the system's default handling of a message of this window.
+        return unsafe { wm::DefWindowProcW(hwnd, message, wparam, lparam) };
     }
     // SAFETY: the procedure `hook` stored, called the way the system would.
     unsafe {
@@ -606,6 +1034,20 @@ extern "system" fn window_proc(
         }
         let title = std::mem::transmute::<*mut c_void, wm::WNDPROC>(title);
         wm::CallWindowProcW(title, hwnd, message, wparam, lparam)
+    }
+}
+
+/// How a close asked of the window is said in the log, if `message` is one: the
+/// user's (close button, Alt+F4, the window or taskbar menu: `SC_CLOSE`), or a
+/// `WM_CLOSE` to the top-level window from another program (`Process.CloseMainWindow`,
+/// `taskkill` without `/F`). A console title never sees either. Passed on to the
+/// title, a `WM_CLOSE` destroyed the window while the title went on presenting to
+/// it, until the process was killed (#726).
+fn close_request(message: u32, wparam: WPARAM, top_level: bool) -> Option<&'static str> {
+    match message {
+        wm::WM_SYSCOMMAND if wparam & 0xFFF0 == wm::SC_CLOSE as usize => Some("window closed"),
+        wm::WM_CLOSE if top_level => Some("window closed (WM_CLOSE)"),
+        _ => None,
     }
 }
 
@@ -748,7 +1190,7 @@ mod tests {
 
     #[test]
     fn mouse_reference_handles_focus_reset_and_warp() {
-        if !enabled("VICTORY_MOUSE_CAPTURE") { assert_eq!(captured_mouse_delta(), None); }
+        if !mouse_capture_enabled() { assert_eq!(captured_mouse_delta(), None); }
         let mut reference = None;
         assert_eq!(mouse_motion(&mut reference, (480, 390), None), (0, 0));
         assert_eq!(mouse_motion(&mut reference, (500, 400), None), (20, 10));
@@ -885,6 +1327,61 @@ mod tests {
     }
 
     #[test]
+    fn window_messages_are_said_in_words() {
+        // WINDOWPOS flags
+        assert_eq!(place_changes(0), "moved, sized, z-order");
+        assert_eq!(place_changes(wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOZORDER), "nothing");
+        assert_eq!(place_changes(wm::SWP_NOMOVE | wm::SWP_NOZORDER | wm::SWP_FRAMECHANGED), "sized, frame changed");
+        assert_eq!(place_changes(wm::SWP_NOSIZE | wm::SWP_NOZORDER | wm::SWP_SHOWWINDOW), "moved, shown");
+        assert_eq!(place_changes(wm::SWP_NOSIZE | wm::SWP_NOMOVE | wm::SWP_NOZORDER | wm::SWP_HIDEWINDOW), "hidden");
+        // placed
+        let place = Place { x: 10, y: 20, cx: 1280, cy: 720, flags: wm::SWP_NOZORDER };
+        assert_eq!(
+            window_event(wm::WM_WINDOWPOSCHANGED, 0, 0, Some(place), None),
+            Some(("placed", "rect=(10,20,1290,740) moved, sized".to_owned()))
+        );
+        assert_eq!(window_event(wm::WM_WINDOWPOSCHANGED, 0, 0, None, None), None);
+        // shown and hidden, with the reason
+        assert_eq!(window_event(wm::WM_SHOWWINDOW, 1, 0, None, None), Some(("shown", "reason=a call to ShowWindow".to_owned())));
+        assert_eq!(
+            window_event(wm::WM_SHOWWINDOW, 0, wm::SW_PARENTCLOSING as isize, None, None),
+            Some(("hidden", "reason=its parent was minimised or hidden".to_owned()))
+        );
+        // restyled: style, then extended style
+        assert_eq!(
+            window_event(wm::WM_STYLECHANGED, wm::GWL_STYLE as usize, 0, None, Some((0x16cf_0000, 0x9000_0000))),
+            Some(("restyled", "style 0x16cf0000 -> 0x90000000".to_owned()))
+        );
+        assert_eq!(
+            window_event(wm::WM_STYLECHANGED, wm::GWL_EXSTYLE as usize, 0, None, Some((0x100, 0x8))),
+            Some(("restyled", "ex 0x00000100 -> 0x00000008".to_owned()))
+        );
+        assert_eq!(window_event(wm::WM_STYLECHANGED, 0, 0, None, None), None);
+        // sized: the client size is in lparam's two words
+        let size = (720isize << 16) | 1280;
+        assert_eq!(window_event(wm::WM_SIZE, wm::SIZE_MINIMIZED as usize, size, None, None), Some(("minimised", "client=1280x720".to_owned())));
+        assert_eq!(window_event(wm::WM_SIZE, wm::SIZE_MAXIMIZED as usize, size, None, None).map(|e| e.0), Some("maximised"));
+        assert_eq!(window_event(wm::WM_SIZE, wm::SIZE_RESTORED as usize, size, None, None).map(|e| e.0), Some("restored"));
+        // activation: the window's carries the state in the low word of wparam
+        assert_eq!(window_event(wm::WM_ACTIVATE, 0x0001_0001, 0, None, None).map(|e| e.0), Some("activated"));
+        assert_eq!(window_event(wm::WM_ACTIVATE, 0x0001_0000, 0, None, None).map(|e| e.0), Some("deactivated"));
+        assert_eq!(window_event(wm::WM_ACTIVATEAPP, 1, 0, None, None).map(|e| e.0), Some("activated"));
+        assert_eq!(window_event(wm::WM_ACTIVATEAPP, 0, 0, None, None).map(|e| e.0), Some("deactivated"));
+        assert_eq!(window_event(wm::WM_DISPLAYCHANGE, 32, size, None, None), Some(("display changed", "bits=32 size=1280x720".to_owned())));
+        assert_eq!(window_event(wm::WM_DPICHANGED, 0x0078_0078, 0, None, None), Some(("dpi changed", "dpi=120".to_owned())));
+        assert_eq!(window_event(wm::WM_NCDESTROY, 0, 0, None, None), Some(("destroyed", String::new())));
+        // anything else is not logged
+        assert_eq!(window_event(wm::WM_MOUSEMOVE, 0, 0, None, None), None);
+    }
+
+    #[test]
+    fn a_run_writes_at_most_the_capped_number_of_window_lines_and_then_one_more() {
+        let count = AtomicU32::new(0);
+        let slots: Vec<Line> = (0..6).map(|_| window_line_slot(&count, 3)).collect();
+        assert_eq!(slots, [Line::Write, Line::Write, Line::Write, Line::Last, Line::Drop, Line::Drop]);
+    }
+
+    #[test]
     fn fullscreen_box_preserves_aspect_on_ultrawide_and_tall_screens() {
         // 4K 16:9 on a 5120x2160 (21:9) display: native 1:1 3840x2160 centred with 640px bars.
         assert_eq!(fullscreen_box(5120, 2160, 3840, 2160, false), (640, 0, 3840, 2160));
@@ -896,6 +1393,29 @@ mod tests {
         assert_eq!(fullscreen_box(2560, 1600, 2560, 1440, false), (0, 80, 2560, 1440));
         // Explicit stretch fills the screen.
         assert_eq!(fullscreen_box(5120, 2160, 3840, 2160, true), (0, 0, 5120, 2160));
+    }
+
+    #[test]
+    fn borderless_style_drops_the_frame_and_keeps_the_rest() {
+        let style = wm::WS_OVERLAPPEDWINDOW | wm::WS_VISIBLE;
+        let ex = wm::WS_EX_WINDOWEDGE | wm::WS_EX_CLIENTEDGE | wm::WS_EX_TOPMOST;
+        let (s, e) = borderless_style(style, ex);
+        assert_eq!(s, wm::WS_POPUP | wm::WS_VISIBLE);
+        assert_eq!(e, wm::WS_EX_TOPMOST);
+        assert_eq!(borderless_style(s, e), (s, e));
+    }
+
+    #[test]
+    fn alt_enter_is_told_from_enter_and_other_keys() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F4, VK_RETURN};
+        let alt = 1isize << 29;
+        let ret = VK_RETURN as usize;
+        assert!(is_alt_enter(wm::WM_SYSKEYDOWN, ret, alt));
+        assert!(is_alt_enter(wm::WM_SYSKEYUP, ret, alt));
+        assert!(is_alt_enter(wm::WM_SYSCHAR, 0x0d, alt));
+        assert!(!is_alt_enter(wm::WM_SYSKEYDOWN, ret, 0));
+        assert!(!is_alt_enter(wm::WM_KEYDOWN, ret, alt));
+        assert!(!is_alt_enter(wm::WM_SYSKEYDOWN, VK_F4 as usize, alt));
     }
 
     #[test]
@@ -987,4 +1507,28 @@ mod tests {
         let seen = COMMANDS.with(|c| c.borrow().clone());
         assert_eq!(seen, [wm::SC_MINIMIZE as usize]);
     }
+
+    /// The user's close and another program's WM_CLOSE to the top-level window
+    /// end the title; nothing else does.
+    #[test]
+    fn closes_asked_of_the_window_end_the_title() {
+        let command = |c: u32| close_request(wm::WM_SYSCOMMAND, c as usize, true);
+        assert_eq!(command(wm::SC_CLOSE), Some("window closed"));
+        assert_eq!(command(wm::SC_CLOSE | 2), Some("window closed")); // the low bits are the system's
+        assert_eq!(close_request(wm::WM_CLOSE, 0, true), Some("window closed (WM_CLOSE)"));
+        assert_eq!(close_request(wm::WM_CLOSE, 0, false), None); // a child window's
+        for c in [wm::SC_KEYMENU, wm::SC_MINIMIZE, wm::SC_MAXIMIZE] {
+            assert_eq!(command(c), None);
+        }
+        for message in [wm::WM_DESTROY, wm::WM_NCDESTROY, wm::WM_SIZE] {
+            assert_eq!(close_request(message, wm::SC_CLOSE as usize, true), None);
+        }
+    }
+}
+
+/// Whether `message` is a key, character, raw-input or mouse message (`WM_INPUT`, `WM_KEYFIRST`
+/// to `WM_KEYLAST`, `WM_MOUSEFIRST` to `WM_MOUSELAST`).
+#[cfg(windows)]
+fn keys_or_mouse(message: u32) -> bool {
+    message == 0x00FF || (0x0100..=0x0109).contains(&message) || (0x0200..=0x020E).contains(&message)
 }

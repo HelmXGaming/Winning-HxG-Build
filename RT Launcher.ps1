@@ -276,9 +276,9 @@ Write-Host 'Presets:'
 foreach ($k in $presets.Keys) { Write-Host ("  {0}. {1,-17} {2}{3}" -f $k, $presets[$k].Name, $presets[$k].Note, (Get-CardNote $presets[$k])) }
 Write-Host '  (Measured on an RTX 5070 Laptop: Recommended about 18 fps rendered, 36 shown.)' -ForegroundColor DarkGray
 Write-Host '  C. Custom: pick every setting yourself'
-Write-Host '  W. Warm up first: translate every shader and make every known pipeline, then start'
-Write-Host '     the last choice (once after an update or a new driver; can take an hour or more,'
-Write-Host '     and closing the window stops it: the next W goes on where it stopped)'
+Write-Host '  W. Precompile first: every shader and the pipelines earlier runs used, then start the'
+Write-Host '     last choice (once after an update or a new driver; a minute or a few, and closing'
+Write-Host '     the window stops it: the next W goes on where it stopped)'
 Write-Host '  G. Game folder: pick it and check that the game is all there'
 Write-Host ''
 $a = ([string](Read-Host 'Enter starts the last choice, or pick 1-7 / C / W / G')).Trim()
@@ -377,40 +377,25 @@ $slFound = @($userSl, $sl,
   Where-Object { $_ -and (Test-Path -LiteralPath (Join-Any $_ 'sl.interposer.dll')) } | Select-Object -First 1
 if ($slFound) { $env:VICTORY_STREAMLINE_DIR = $slFound }
 
-# ---- W: shaders and pipelines made ahead (after WARM_SHADERS_PIPELINES.bat) ----
-# With the game's own switches (the sampler table changes how pipelines are made, so the driver's cache
-# must hold them that way) and NVIDIA's 32-lane waves, as the game sets them on this card.
+# ---- W: precompile (Kemerd's `victory precompile`): every shader translated and the pipelines of
+# earlier runs made, with this preset's own settings (some are in the shader cache's key), without starting
+# the game. It goes on where it stopped.
 if ($warm) {
-  foreach ($k in $sets.Keys) { Set-Item "Env:$k" $sets[$k] }
-  $env:VICTORY_HOST_WAVE = '32'
-  $threads = [int]$spec.Threads
-  $translators = [int][Math]::Max(1, $threads - 4)
-  $makers = [int][Math]::Max(1, [Math]::Floor($threads / 2))
-  # Progress as it comes (the program's own lines, not its log): a step can run for many minutes.
+  # Progress as it comes (the program's own lines, not its log).
   $show = { process { $l = "$_" -replace '\x1b\[[0-9;]*m', ''; if ($l -and $l -notmatch '^\S+\s+(INFO|DEBUG|TRACE|WARN)\s') { Write-Host "  $l" } } }
   $ErrorActionPreference = 'Continue'
   Push-Location -LiteralPath $root
   Write-Host ''
-  Write-Host "[1/2] Translating every shader of the game into the cache ($translators threads; a few minutes)..." -ForegroundColor Cyan
-  & $exe shaders --jobs $translators 2>&1 | & $show
-  $warmOk = $LASTEXITCODE -eq 0
-  $book = Join-Any $cache 'pipelines\known-pipelines.bin'
-  if (-not $warmOk) {
-    Write-Host 'Translating the shaders stopped with an error (above).' -ForegroundColor Yellow
-  } elseif (-not (Test-Path -LiteralPath $book)) {
-    Write-Host '[2/2] No pipelines are written down yet: the game writes them down while you play. Play a while,' -ForegroundColor Yellow
-    Write-Host '      then choose W again to make them all ahead. The shaders are done.' -ForegroundColor Yellow
-  } else {
-    Write-Host "[2/2] Making every pipeline earlier runs wrote down in the NVIDIA driver's cache ($makers at once)..." -ForegroundColor Cyan
-    Write-Host '      This can take an hour or more. Closing this window stops it; the next W goes on where it stopped.'
-    & $exe warm --jobs $makers 2>&1 | & $show
-    $warmOk = $LASTEXITCODE -eq 0
-    if (-not $warmOk) { Write-Host 'Making the pipelines stopped with an error (above).' -ForegroundColor Yellow }
-  }
+  Write-Host "Precompiling for $($c.Name): every shader, then the pipelines earlier runs used (a minute or a few)..." -ForegroundColor Cyan
+  Write-Host '  Closing this window stops it; the next W goes on where it stopped.'
+  $pre = @('precompile') + @($playArgs | Select-Object -Skip 1)
+  & $exe @pre 2>&1 | & $show
+  # 3 and 4: finished, with shaders that could not be translated or pipelines left (as PRECOMPILE.cmd reads them).
+  $warmOk = $LASTEXITCODE -in 0, 3, 4
+  if (-not $warmOk) { Write-Host "The precompile stopped (status $LASTEXITCODE); what it did is kept." -ForegroundColor Yellow }
   Pop-Location
-  if ($warmOk) { Write-Host 'Warm-up done.' -ForegroundColor Green }
+  if ($warmOk) { Write-Host 'Precompile done.' -ForegroundColor Green }
   $ErrorActionPreference = 'Stop'
-  foreach ($k in @($sets.Keys) + 'VICTORY_HOST_WAVE') { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
   if ((Read-Host 'Start the game now? [Enter = yes, N = no]') -match '^[nN]') { exit 0 }
 }
 

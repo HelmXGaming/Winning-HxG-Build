@@ -14,7 +14,9 @@
 //!   shortcut stays behind the opt-in 32-lane `VICTORY_LDS_WRITE_ONLY_OK=1` switch.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
+// fixed-seed tables (structure::Fx): same names as std's, no random order
+use crate::structure::{Map as HashMap, Set as HashSet};
 
 use crate::gfx10::{Fields, NULL, Operand};
 use crate::io::{Input, Io};
@@ -138,6 +140,23 @@ thread_local! {
     static TEST_LDS_WRITE_ONLY_OK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
+thread_local! {
+    static KNOWN_WRITE_ONLY_RETRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Allows the write-only retry for one known shader on the current thread.
+/// The scope ends before the next translation starts.
+pub(super) fn with_known_write_only_retry<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            KNOWN_WRITE_ONLY_RETRY.set(self.0);
+        }
+    }
+    let _guard = Reset(KNOWN_WRITE_ONLY_RETRY.replace(true));
+    f()
+}
+
 #[cfg(test)]
 pub(super) fn with_test_write_only_ok<T>(enabled: bool, f: impl FnOnce() -> T) -> T {
     struct Reset(Option<bool>);
@@ -150,12 +169,30 @@ pub(super) fn with_test_write_only_ok<T>(enabled: bool, f: impl FnOnce() -> T) -
     f()
 }
 
+thread_local! {
+    /// The write-only shortcut as a last resort ([`with_last_resort`]).
+    static LAST_RESORT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` (a translation) with the write-only shortcut on, as `VICTORY_LDS_WRITE_ONLY_OK=1`
+/// has it: what a wave64 compute program falls back to on a 32-lane host when the proof the
+/// analysis asks for is missing and the program would otherwise be dropped (issue #1435).
+pub(super) fn with_last_resort<T>(f: impl FnOnce() -> T) -> T {
+    let before = LAST_RESORT.replace(true);
+    let out = f();
+    LAST_RESORT.set(before);
+    out
+}
+
 /// Opt-in 32-lane host compatibility switch (`VICTORY_LDS_WRITE_ONLY_OK=1`) that restores the
 /// legacy write-only shortcut for `!all` regions with no plain `ds_read*` (including non-plain-read
 /// LDS atomics and shared-base write-only regions). Always disabled on non-32-lane hosts.
 fn lds_write_only_ok() -> bool {
     if super::lower::host_max_wave() != 32 {
         return false;
+    }
+    if LAST_RESORT.get() {
+        return true;
     }
     #[cfg(test)]
     if let Some(enabled) = TEST_LDS_WRITE_ONLY_OK.get() {
@@ -176,7 +213,7 @@ pub(super) fn meetings(
     cs: ComputeIo,
     all: &[bool],
 ) -> Option<Vec<(bool, bool)>> {
-    analyze(p, st, io, res, cs, all, &HashSet::new()).ok()
+    analyze(p, st, io, res, cs, all, &HashSet::default()).ok()
 }
 
 /// Computes per-block `(meet_before, meet_before_exit)` barrier placements for LDS regions in a
@@ -332,6 +369,7 @@ pub(super) fn analyze(
     }
 
     let write_only_ok = lds_write_only_ok();
+    let known_retry = KNOWN_WRITE_ONLY_RETRY.get() && super::lower::host_max_wave() == 32;
     for r in 0..n {
         if region[r] != r {
             continue;
@@ -348,7 +386,9 @@ pub(super) fn analyze(
             let disjoint_ok = !region_has_cycle[r] && region_disjoint_ranges(&region_accesses[r]);
             let safe = disjoint_ok || region_lane_private(&region_accesses[r], cs.threads);
             if !safe {
-                if write_only_ok && !has_plain_read[r] {
+                if !has_plain_read[r]
+                    && (write_only_ok || known_retry && !has_provable_shared_waw(&region_accesses[r]))
+                {
                     continue;
                 }
                 return Err(if has_plain_read[r] {
@@ -369,6 +409,9 @@ pub(super) fn analyze(
                 }
                 if has_provable_shared_waw(&region_accesses[r]) {
                     return Err(Refusal::WriteWriteOverlap);
+                }
+                if known_retry {
+                    continue;
                 }
                 if region_has_cycle[r] {
                     return Err(Refusal::CyclicSharedWrite);
@@ -901,8 +944,8 @@ impl<'a> AddrCtx<'a> {
         }
         let idom = idoms(&p.blocks, &order, &rpo_index);
 
-        let mut def_inst = HashMap::new();
-        let mut def_phi = HashMap::new();
+        let mut def_inst = HashMap::default();
+        let mut def_phi = HashMap::default();
         for (b, block) in p.blocks.iter().enumerate() {
             for (pi, phi) in block.phis.iter().enumerate() {
                 def_phi.insert(phi.value, (b, pi));
@@ -928,7 +971,7 @@ impl<'a> AddrCtx<'a> {
 
         let io_map: HashMap<Value, Input> = io.inputs.iter().copied().collect();
         let user_sgprs = cs.user_sgprs();
-        let mut reg_inputs = HashMap::new();
+        let mut reg_inputs = HashMap::default();
         for &(reg, val) in &p.inputs {
             let kind = match io_map.get(&val).copied() {
                 Some(Input::ThreadIdInGroup(c)) if c < 3 => InputKind::Tid(usize::from(c)),
@@ -968,7 +1011,7 @@ impl<'a> AddrCtx<'a> {
             scalar,
             writes_memory,
             reg_inputs,
-            eval_memo: RefCell::new(HashMap::new()),
+            eval_memo: RefCell::new(HashMap::default()),
         }
     }
 
@@ -1013,7 +1056,7 @@ impl<'a> AddrCtx<'a> {
                 })
             }
             Operand::Vector { reg, dwords } => (0..dwords).all(|k| {
-                inst.read(Reg::V(reg + k))
+                inst.read(Reg::V(reg + u16::from(k)))
                     .is_some_and(|v| self.is_uniform_val_at(v, use_block))
             }),
             Operand::Attr { .. } => false,
@@ -1021,7 +1064,7 @@ impl<'a> AddrCtx<'a> {
     }
 
     fn is_uniform_val_at(&self, v: Value, use_block: usize) -> bool {
-        let mut visiting = HashSet::new();
+        let mut visiting = HashSet::default();
         let mut hit_cycle = false;
         if let Some(sym) = self.eval_val(v, use_block, &mut visiting, &mut hit_cycle) {
             match sym {
@@ -1035,7 +1078,7 @@ impl<'a> AddrCtx<'a> {
         {
             return false;
         }
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         is_group_uniform_val(
             self.p,
             self.st,
@@ -1062,7 +1105,7 @@ impl<'a> AddrCtx<'a> {
         let Fields::Ds { addr: Some(op), .. } = &inst.fields else {
             return None;
         };
-        let mut visiting = HashSet::new();
+        let mut visiting = HashSet::default();
         let mut hit_cycle = false;
         let sym = self.eval_operand(inst, op, use_block, &mut visiting, &mut hit_cycle)?;
         match sym {
@@ -1147,7 +1190,7 @@ impl<'a> AddrCtx<'a> {
                 self.eval_memo.borrow_mut().insert(v, None);
                 return None;
             }
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             let uniform_ok = phi.args.iter().all(|&a| {
                 is_group_uniform_val(
                     self.p,
@@ -1191,7 +1234,7 @@ impl<'a> AddrCtx<'a> {
         let res = if folded.is_some() {
             folded
         } else if self.uniform_block(def_b) {
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             if is_group_uniform_val(
                 self.p,
                 self.st,
@@ -1746,8 +1789,8 @@ fn is_uniform_branch(
         return false;
     };
     let all_true = vec![true; p.blocks.len()];
-    let def_phi = HashMap::new();
-    let mut seen = HashSet::new();
+    let def_phi = HashMap::default();
+    let mut seen = HashSet::default();
     is_group_uniform_val(
         p,
         st,
@@ -1848,7 +1891,7 @@ fn is_group_uniform_val(
                 })
             }
             Operand::Vector { reg, dwords } => (0..dwords).all(|k| {
-                inst.read(Reg::V(reg + k)).is_some_and(|rv| {
+                inst.read(Reg::V(reg + u16::from(k))).is_some_and(|rv| {
                     is_group_uniform_val(
                         p,
                         st,
@@ -1922,7 +1965,7 @@ fn is_group_uniform_val(
         Fields::Valu(valu) => {
             let is_primary_dst = match valu.dst {
                 Some(Operand::Vector { reg, dwords }) => {
-                    (0..dwords).any(|k| inst.write(Reg::V(reg + k)) == Some(v))
+                    (0..dwords).any(|k| inst.write(Reg::V(reg + u16::from(k))) == Some(v))
                 }
                 Some(Operand::Scalar { code, dwords }) => {
                     (0..dwords).any(|k| inst.write(Reg::S(code + k)) == Some(v))
@@ -2050,7 +2093,7 @@ fn uniform_result_tz(inst: &Inst, v: Value) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use crate::structure::Set as HashSet;
 
     use super::super::lower;
     use crate::native::{
@@ -2155,7 +2198,7 @@ mod tests {
         let StageIo::Cs(cs) = native.io else {
             unreachable!();
         };
-        super::analyze(&p, &st, &io, &res, cs, &all, &HashSet::new())
+        super::analyze(&p, &st, &io, &res, cs, &all, &HashSet::default())
     }
 
     fn with_write_only_ok<T>(host_wave: u32, enabled: bool, f: impl FnOnce() -> T) -> T {
@@ -2180,7 +2223,7 @@ mod tests {
         let group = cs.threads.iter().product::<u32>();
         let refusal = all
             .as_ref()
-            .and_then(|a| super::analyze(&p, &st, &io, &res, cs, a, &HashSet::new()).err());
+            .and_then(|a| super::analyze(&p, &st, &io, &res, cs, a, &HashSet::default()).err());
         lower::wave64_why_reasons(&p, &st, group, cs.lds_bytes() > 0, all.is_none(), refusal)
     }
 
@@ -2979,6 +3022,10 @@ mod tests {
                     Err(super::Refusal::AtomicWithoutPlainRead)
                 );
                 assert_eq!(lowered_wave(kernel, [64, 1, 1], 1), 64);
+                super::with_known_write_only_retry(|| {
+                    assert_eq!(lowered_wave(kernel, [64, 1, 1], 1), 32);
+                });
+                assert_eq!(lowered_wave(kernel, [64, 1, 1], 1), 64);
             });
             with_write_only_ok(32, true, || {
                 assert!(run_analyze(kernel, [64, 1, 1], 1).is_ok());
@@ -3027,6 +3074,12 @@ mod tests {
                 Err(super::Refusal::WriteWriteOverlap)
             );
             assert_eq!(lowered_wave(&same_waw, [64, 1, 1], 1), 64);
+            super::with_known_write_only_retry(|| {
+                assert_eq!(
+                    run_analyze(&same_waw, [64, 1, 1], 1),
+                    Err(super::Refusal::WriteWriteOverlap)
+                );
+            });
         });
         with_write_only_ok(32, true, || {
             assert!(run_analyze(&same_waw, [64, 1, 1], 1).is_ok());
@@ -3286,11 +3339,11 @@ mod tests {
         let all = lower::all_lane_blocks(&st).expect("all_lane_blocks");
 
         assert_eq!(
-            super::analyze(&p, &st, &io, &res, cs, &all, &HashSet::new()),
+            super::analyze(&p, &st, &io, &res, cs, &all, &HashSet::default()),
             Err(super::Refusal::ReadWriteOverlap)
         );
 
-        let mut unordered = HashSet::new();
+        let mut unordered = HashSet::default();
         for (b, block) in p.blocks.iter().enumerate() {
             if all[b] {
                 continue;

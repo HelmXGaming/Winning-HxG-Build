@@ -1,22 +1,18 @@
-//! Pads read straight from HID: the PS4's DualShock 4 (both revisions and
-//! Sony's wireless adapter), the PS5's DualSense and DualSense Edge, and
-//! Google's Stadia controller (over USB, or over Bluetooth once its
-//! Bluetooth mode is switched on). They are not XInput devices, so without a
-//! remapper (Steam Input, DS4Windows) XInput never lists them. Reports can be
-//! USB or Bluetooth. A scan thread looks for new pads every [`SCAN`]; each pad
-//! has a reader thread that keeps its latest state until the pad goes away,
-//! and sends the pad the motor speeds the title last asked for. By default
-//! XInput has priority over HID, since a remapper can present the same pad
-//! twice.
+//! PlayStation pads read straight from HID: the PS4's DualShock 4 (both
+//! revisions and Sony's wireless adapter) and the PS5's DualSense and
+//! DualSense Edge. They are not XInput devices, so without a remapper (Steam
+//! Input, DS4Windows) XInput never lists them. Reports can be USB or
+//! Bluetooth. A scan thread looks for new pads every [`SCAN`]; each pad has a
+//! reader thread that keeps its latest state until the pad goes away, and
+//! sends the pad the motor speeds the title last asked for. By default XInput
+//! has priority over HID, since a remapper can present the same pad twice.
 //!
 //! The DualShock 4 reading and the rumble reports (both pads, with the CRC
 //! that Bluetooth output reports carry) are ported from
 //! FrancescoGelosoEterea/VIscosity, commit d8db7a0 (`gameinput/hid.rs`, by
 //! marquezini), GPL-3.0 like this crate. Its report layouts are the ones
-//! Linux's `hid-playstation` and `hid-sony` drivers read and write. Its
-//! generic HID pads are not ported: this reader opens the pads named here
-//! only. The Stadia controller's input report 0x03 and rumble report 0x05 are
-//! laid out as SDL's `SDL_hidapi_stadia.c` reads and writes them.
+//! Linux's `hid-playstation` and `hid-sony` drivers read and write. This
+//! reader opens Sony's pads only; other HID pads are [`super::generic`]'s.
 
 use super::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
@@ -27,70 +23,51 @@ const SONY: u16 = 0x054C;
 /// The DualShock 4 wireless adapter: a USB device that sends the USB
 /// reports of the pad paired with it, and reports while no pad is.
 const DONGLE: u16 = 0x0BA0;
-/// Google, and its Stadia controller: the same ids over USB and Bluetooth.
-const GOOGLE: u16 = 0x18D1;
-const STADIA: u16 = 0x9400;
 
 /// The pads we read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Model {
+pub(super) enum Sony {
     DualShock4,
     DualSense,
-    Stadia,
 }
 
-impl Model {
+impl Sony {
     /// The pad with this vendor and product id, `None` for anything else.
-    pub(super) fn of(vendor: u16, product: u16) -> Option<Model> {
+    pub(super) fn of(vendor: u16, product: u16) -> Option<Sony> {
         match (vendor, product) {
             // Both revisions, and the wireless adapter.
-            (SONY, 0x05C4 | 0x09CC | DONGLE) => Some(Model::DualShock4),
+            (SONY, 0x05C4 | 0x09CC | DONGLE) => Some(Sony::DualShock4),
             // DualSense and DualSense Edge.
-            (SONY, 0x0CE6 | 0x0DF2) => Some(Model::DualSense),
-            (GOOGLE, STADIA) => Some(Model::Stadia),
+            (SONY, 0x0CE6 | 0x0DF2) => Some(Sony::DualSense),
             _ => None,
         }
     }
 
     /// The calibration feature report: asking for it switches a pad on
-    /// Bluetooth from its short reports to the full ones, and tells whether
-    /// the pad answers. `None`: the Stadia controller, which has one kind of
-    /// report and no such feature report.
+    /// Bluetooth from its short reports to the full ones.
     #[cfg(windows)]
-    fn full_reports_feature(self) -> Option<u8> {
+    fn full_reports_feature(self) -> u8 {
         match self {
-            Model::DualShock4 => Some(0x02),
-            Model::DualSense => Some(0x05),
-            Model::Stadia => None,
+            Sony::DualShock4 => 0x02,
+            Sony::DualSense => 0x05,
         }
     }
 
     /// The feature report with the pad's Bluetooth address at 1..7: the
-    /// DualSense's on both transports, the DualShock 4's over USB only;
-    /// `None` for the Stadia controller.
+    /// DualSense's on both transports, the DualShock 4's over USB only.
     #[cfg(windows)]
-    fn pairing_feature(self) -> Option<u8> {
+    fn pairing_feature(self) -> u8 {
         match self {
-            Model::DualShock4 => Some(0x12),
-            Model::DualSense => Some(0x09),
-            Model::Stadia => None,
+            Sony::DualShock4 => 0x12,
+            Sony::DualSense => 0x09,
         }
-    }
-
-    /// Whether the pad sends reports all the time (Sony's, in full-report
-    /// mode), so that a quiet one may be gone. A Stadia controller reports
-    /// only when something changes: a quiet one still holds what it held.
-    #[cfg(windows)]
-    fn reports_always(self) -> bool {
-        self != Model::Stadia
     }
 
     #[cfg(windows)]
     fn name(self) -> &'static str {
         match self {
-            Model::DualShock4 => "DualShock 4",
-            Model::DualSense => "DualSense",
-            Model::Stadia => "Stadia controller",
+            Sony::DualShock4 => "DualShock 4",
+            Sony::DualSense => "DualSense",
         }
     }
 }
@@ -137,18 +114,15 @@ const BUTTONS: [(usize, u8, u32); 11] = [
 /// triggers, as in the DualSense's short one), and its full Bluetooth report
 /// 0x11 is that two bytes further in; 0x11 is never a USB report, so it
 /// needs no transport.
-pub(super) fn parse(pad: Model, report: &[u8], bluetooth: bool) -> Option<PadState> {
-    if pad == Model::Stadia {
-        return parse_stadia(report);
-    }
+pub(super) fn parse(pad: Sony, report: &[u8], bluetooth: bool) -> Option<PadState> {
     // Offsets of the sticks (LX LY RX RY), the triggers (L2 R2) and the
     // three button bytes.
     let (sticks, triggers, buttons) = match (pad, report.first()?, bluetooth) {
-        (Model::DualSense, 0x01, false) => (1, 5, 8),
-        (Model::DualSense, 0x31, true) => (2, 6, 9),
-        (Model::DualSense, 0x01, true) => (1, 8, 5),
-        (Model::DualShock4, 0x01, _) => (1, 8, 5),
-        (Model::DualShock4, 0x11, _) => (3, 10, 7),
+        (Sony::DualSense, 0x01, false) => (1, 5, 8),
+        (Sony::DualSense, 0x31, true) => (2, 6, 9),
+        (Sony::DualSense, 0x01, true) => (1, 8, 5),
+        (Sony::DualShock4, 0x01, _) => (1, 8, 5),
+        (Sony::DualShock4, 0x11, _) => (3, 10, 7),
         _ => return None,
     };
     if report.len() < sticks + 4 || report.len() < triggers + 2 || report.len() < buttons + 3 {
@@ -220,46 +194,6 @@ fn crc32(parts: &[&[u8]]) -> u32 {
     !crc
 }
 
-/// The Stadia controller's buttons: the second byte holds the Options (⋯)
-/// and Menu (≡) buttons and the right stick's click, the third the face
-/// buttons, the bumpers and the left stick's click. The Stadia button, the
-/// Assistant and Capture buttons have no console pad button.
-const STADIA_BUTTONS: [(usize, u8, u32); 10] = [
-    (2, 0x40, VIEW), // options
-    (2, 0x20, MENU), // menu
-    (2, 0x80, RIGHT_STICK),
-    (3, 0x40, A),
-    (3, 0x20, B),
-    (3, 0x10, X),
-    (3, 0x08, Y),
-    (3, 0x04, LEFT_SHOULDER),
-    (3, 0x02, RIGHT_SHOULDER),
-    (3, 0x01, LEFT_STICK),
-];
-
-/// The Stadia controller in its input report 0x03 (the same over USB and
-/// Bluetooth): the D-pad hat at 1, buttons at 2 and 3, the sticks (LX LY RX
-/// RY, 128 centred, down positive) at 4..8 and the triggers at 8 and 9.
-fn parse_stadia(report: &[u8]) -> Option<PadState> {
-    if report.len() < 10 || report[0] != 0x03 {
-        return None;
-    }
-    let axis =
-        |v: u8| ((f32::from(v) - 128.0) / if v < 128 { 128.0 } else { 127.0 }).clamp(-1.0, 1.0);
-    Some(PadState {
-        buttons: STADIA_BUTTONS
-            .iter()
-            .filter(|&&(byte, mask, _)| report[byte] & mask != 0)
-            .fold(hat(report[1]), |all, &(_, _, bit)| all | bit),
-        left_trigger: f32::from(report[8]) / 255.0,
-        right_trigger: f32::from(report[9]) / 255.0,
-        left_x: axis(report[4]),
-        left_y: -axis(report[5]),
-        right_x: axis(report[6]),
-        right_y: -axis(report[7]),
-    })
-}
-
 /// The output report that sets the motors (`low` the left, heavy one;
 /// `high` the right, light one); lights and the DualSense's adaptive
 /// triggers are left as they are. Over Bluetooth the report is 78 bytes
@@ -268,41 +202,31 @@ fn parse_stadia(report: &[u8]) -> Option<PadState> {
 /// for these pads over Bluetooth), so the report is padded with zeros to
 /// that after the CRC, which stays at 74.
 pub(super) fn rumble_report(
-    pad: Model,
+    pad: Sony,
     bluetooth: bool,
     length: usize,
     low: u16,
     high: u16,
 ) -> Vec<u8> {
-    if pad == Model::Stadia {
-        // 0x05, then the heavy and the light motor, little-endian u16s, on
-        // both transports.
-        let mut r = vec![0u8; length.max(5)];
-        r[0] = 0x05;
-        r[1..3].copy_from_slice(&low.to_le_bytes());
-        r[3..5].copy_from_slice(&high.to_le_bytes());
-        return r;
-    }
     let (low, high) = ((low >> 8) as u8, (high >> 8) as u8);
     let mut r = vec![0u8; if bluetooth { 78 } else { length.max(32) }];
     // Where the part both transports share (flags, then the motors) starts.
     let common = match (pad, bluetooth) {
-        (Model::DualSense, false) => {
+        (Sony::DualSense, false) => {
             r[0] = 0x02;
             1
         }
-        (Model::DualSense, true) => {
+        (Sony::DualSense, true) => {
             r[0] = 0x31;
             r[1] = 0x00; // sequence 0
             r[2] = 0x10; // the tag Sony's driver sends
             3
         }
-        // the DualShock 4 (the Stadia controller's report is made above)
-        (_, false) => {
+        (Sony::DualShock4, false) => {
             r[0] = 0x05;
             1
         }
-        (_, true) => {
+        (Sony::DualShock4, true) => {
             r[0] = 0x11;
             r[1] = 0xC0; // a HID report, with a CRC
             3
@@ -311,12 +235,12 @@ pub(super) fn rumble_report(
     // DualSense: compatible vibration and haptics select. DualShock 4: the
     // motors only (not the light bar).
     r[common] = match pad {
-        Model::DualSense => 0x03,
-        _ => 0x01,
+        Sony::DualSense => 0x03,
+        Sony::DualShock4 => 0x01,
     };
     let motors = match pad {
-        Model::DualSense => common + 2,
-        _ => common + 3,
+        Sony::DualSense => common + 2,
+        Sony::DualShock4 => common + 3,
     };
     r[motors] = high;
     r[motors + 1] = low;
@@ -329,7 +253,7 @@ pub(super) fn rumble_report(
 }
 
 #[cfg(windows)]
-pub(super) use host::{pads, rumble, stop_rumble};
+pub(super) use host::{hid_paths, pads, rumble, stop_rumble};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -418,7 +342,7 @@ mod host {
     use windows_sys::Win32::System::Threading::CreateEventW;
 
     use super::{
-        DONGLE, Model, PadState, SONY, dongle_empty, mac, parse, rumble_report, serial_mac,
+        DONGLE, PadState, SONY, Sony, dongle_empty, mac, parse, rumble_report, serial_mac,
     };
 
     /// How often to look for newly connected pads.
@@ -508,10 +432,6 @@ mod host {
         input: Vec<u8>,
         feature: Vec<u8>,
         output: usize,
-        /// The collection is a gamepad or joystick (generic desktop usage
-        /// 5 or 4), not one of a pad's other collections (a Stadia
-        /// controller's media keys, say).
-        gamepad: bool,
     }
 
     impl Reports {
@@ -525,15 +445,16 @@ mod host {
             // SAFETY: `data` was obtained above and is released after its last use.
             let status = unsafe { HidP_GetCaps(data, &mut caps) };
             unsafe { HidD_FreePreparsedData(data) };
-            // A Stadia controller needs no feature report.
-            if status != HIDP_STATUS_SUCCESS || caps.InputReportByteLength == 0 {
+            if status != HIDP_STATUS_SUCCESS
+                || caps.InputReportByteLength == 0
+                || caps.FeatureReportByteLength == 0
+            {
                 return None;
             }
             Some(Self {
                 input: vec![0; usize::from(caps.InputReportByteLength)],
-                feature: vec![0; usize::from(caps.FeatureReportByteLength).max(1)],
+                feature: vec![0; usize::from(caps.FeatureReportByteLength)],
                 output: usize::from(caps.OutputReportByteLength),
-                gamepad: caps.UsagePage == 0x01 && matches!(caps.Usage, 0x04 | 0x05),
             })
         }
     }
@@ -552,17 +473,15 @@ mod host {
     /// full reports (DualSense 0x31, DualShock 4 0x11), again after it
     /// reconnected; over USB it changes nothing. `false` when the pad did
     /// not answer.
-    /// A Stadia controller has no such report: `true` for it.
-    fn full_reports(handle: HANDLE, pad: Model, buffer: &mut [u8]) -> bool {
-        pad.full_reports_feature()
-            .is_none_or(|id| feature(handle, id, buffer))
+    fn full_reports(handle: HANDLE, pad: Sony, buffer: &mut [u8]) -> bool {
+        feature(handle, pad.full_reports_feature(), buffer)
     }
 
     /// The pad's Bluetooth address, `None` when it does not tell: from its
     /// pairing report, or for a DualShock 4 on Bluetooth (no pairing report
     /// there) from the serial number Windows gives the device.
-    fn address(handle: HANDLE, pad: Model, bluetooth: bool, buffer: &mut [u8]) -> Option<[u8; 6]> {
-        if pad == Model::DualShock4 && bluetooth {
+    fn address(handle: HANDLE, pad: Sony, bluetooth: bool, buffer: &mut [u8]) -> Option<[u8; 6]> {
+        if pad == Sony::DualShock4 && bluetooth {
             let mut serial = [0u16; 128];
             // SAFETY: the buffer is as long as we say, in bytes.
             let ok = unsafe {
@@ -577,8 +496,9 @@ mod host {
                 .then(|| serial_mac(&String::from_utf16_lossy(&serial[..end])))
                 .flatten();
         }
-        let id = pad.pairing_feature()?;
-        feature(handle, id, buffer).then(|| mac(buffer)).flatten()
+        feature(handle, pad.pairing_feature(), buffer)
+            .then(|| mac(buffer))
+            .flatten()
     }
 
     /// Writes one output report, waiting at most [`WRITE_MS`] for it;
@@ -632,11 +552,10 @@ mod host {
                 });
         }
         for path in paths {
-            // Cheap filter before opening anything: Sony's or Google's
-            // vendor id is in the path, as `vid_054c` (USB), `vid&0002054c`
-            // (Bluetooth) or `vid&0218d1` (Bluetooth Low Energy, Stadia).
+            // Cheap filter before opening anything: Sony's vendor id is in
+            // the path, as `vid_054c` (USB) or `vid&0002054c` (Bluetooth).
             let lower = String::from_utf16_lossy(&path).to_ascii_lowercase();
-            if !lower.contains("054c") && !lower.contains("18d1") {
+            if !lower.contains("054c") {
                 continue;
             }
             if lock().iter().any(|pad| pad.path == path)
@@ -653,9 +572,7 @@ mod host {
             };
             // The Bluetooth HID service in the path; reports longer than USB's
             // 64 bytes are Bluetooth's too.
-            let bluetooth = lower.contains("{00001124-")
-                || lower.contains("{00001812-")
-                || reports.input.len() > 64;
+            let bluetooth = lower.contains("{00001124-") || reports.input.len() > 64;
             let link = Link {
                 pad,
                 dongle,
@@ -666,7 +583,7 @@ mod host {
             // Bluetooth, and the DualShock 4 adapter without a pad: it does
             // not answer.
             if !full_reports(handle, pad, &mut reports.feature) {
-                tracing::debug!(path = %lower, pad = name, "HID pad listed but not answering");
+                tracing::debug!(path = %lower, pad = name, "PlayStation pad listed but not answering");
                 // SAFETY: just opened, nothing else has it.
                 unsafe { CloseHandle(handle) };
                 continue;
@@ -689,7 +606,7 @@ mod host {
                 })
             };
             let Some(id) = id else {
-                tracing::info!(path = %lower, pad = name, bluetooth, "HID pad already open over the other transport");
+                tracing::info!(path = %lower, pad = name, bluetooth, "PlayStation pad already open over the other transport");
                 if let Some(mac) = mac {
                     TWINS
                         .lock()
@@ -700,10 +617,10 @@ mod host {
                 unsafe { CloseHandle(handle) };
                 continue;
             };
-            tracing::info!(path = %lower, pad = name, bluetooth, "HID pad connected");
+            tracing::info!(path = %lower, pad = name, bluetooth, "PlayStation pad connected");
             let raw = handle as usize;
             if let Err(error) = std::thread::Builder::new()
-                .name("HID pad reader".into())
+                .name("PlayStation pad reader".into())
                 .spawn(move || read(raw as HANDLE, id, link, reports))
             {
                 lock().retain(|pad| pad.id != id);
@@ -717,7 +634,7 @@ mod host {
     /// What a reader needs to know about its pad.
     #[derive(Clone, Copy)]
     struct Link {
-        pad: Model,
+        pad: Sony,
         /// The DualShock 4 adapter, which reports while no pad is paired.
         dongle: bool,
         bluetooth: bool,
@@ -800,11 +717,6 @@ mod host {
                 if unsafe { GetLastError() } != WAIT_TIMEOUT {
                     break 'pad "read failed";
                 }
-                // A Stadia controller reports changes only: quiet, it still
-                // holds what it held, and a read fails once it is gone.
-                if !kind.reports_always() {
-                    continue;
-                }
                 // Silent: whatever was held is not held any more, and the
                 // pad may be gone without the read failing.
                 set(None);
@@ -831,7 +743,12 @@ mod host {
                 wanted = asked;
             }
         };
-        tracing::info!(why, pad = kind.name(), bluetooth, "HID pad disconnected");
+        tracing::info!(
+            why,
+            pad = kind.name(),
+            bluetooth,
+            "PlayStation pad disconnected"
+        );
         lock().retain(|pad| pad.id != id);
         // SAFETY: ours, and nothing uses them any more.
         unsafe {
@@ -847,7 +764,7 @@ mod host {
     /// The pad at `path` opened for reading and writing, which pad it is and
     /// whether it is the DualShock 4 adapter; `None` when it is something
     /// else or cannot be opened.
-    fn open(path: &[u16]) -> Option<(HANDLE, Reports, Model, bool)> {
+    fn open(path: &[u16]) -> Option<(HANDLE, Reports, Sony, bool)> {
         let mut name = path.to_vec();
         name.push(0);
         // SAFETY: a terminated path; no security attributes or template.
@@ -871,12 +788,10 @@ mod host {
         };
         // SAFETY: an open device and room for its attributes.
         let ours = unsafe { HidD_GetAttributes(handle, &mut attributes) }
-            .then(|| Model::of(attributes.VendorID, attributes.ProductID))
+            .then(|| Sony::of(attributes.VendorID, attributes.ProductID))
             .flatten();
         if let Some(pad) = ours
             && let Some(reports) = Reports::for_device(handle)
-            // a Stadia controller's gamepad, not its media keys
-            && (pad != Model::Stadia || reports.gamepad)
         {
             let dongle = attributes.VendorID == SONY && attributes.ProductID == DONGLE;
             return Some((handle, reports, pad, dongle));
@@ -886,8 +801,9 @@ mod host {
         None
     }
 
-    /// The device paths of the HID devices present, without terminators.
-    fn hid_paths() -> Vec<Vec<u16>> {
+    /// The device paths of the HID devices present, without terminators
+    /// (also [`super::super::generic`]'s scan).
+    pub(in super::super) fn hid_paths() -> Vec<Vec<u16>> {
         let mut paths = Vec::new();
         // SAFETY: plain queries into buffers we own; the list is destroyed
         // before returning.
@@ -1043,7 +959,7 @@ mod tests {
         report[5] = 255; // L2
         report[8] = 0x20 | 2; // cross, D-pad right
         report[9] = 0x20 | 0x01; // options, L1
-        let pad = parse(Model::DualSense, &report, false).unwrap();
+        let pad = parse(Sony::DualSense, &report, false).unwrap();
         assert_eq!(pad.buttons, A | RIGHT | MENU | LEFT_SHOULDER);
         assert_eq!(
             (pad.left_x, pad.left_y, pad.left_trigger),
@@ -1059,14 +975,14 @@ mod tests {
         report[2..6].copy_from_slice(&[128, 0, 255, 128]); // left up, right right
         report[7] = 255; // R2
         report[9] = 0x80 | 8; // triangle, D-pad centred
-        let pad = parse(Model::DualSense, &report, true).unwrap();
+        let pad = parse(Sony::DualSense, &report, true).unwrap();
         assert_eq!(pad.buttons, Y);
         assert_eq!(
             (pad.left_y, pad.right_x, pad.right_trigger),
             (1.0, 1.0, 1.0)
         );
         // the same bytes over USB are not a pad report
-        assert_eq!(parse(Model::DualSense, &report, false), None);
+        assert_eq!(parse(Sony::DualSense, &report, false), None);
     }
 
     #[test]
@@ -1077,7 +993,7 @@ mod tests {
         report[5] = 0x40 | 4; // circle, D-pad down
         report[7] = 0x02; // touchpad click
         report[8] = 128; // L2 halfway
-        let pad = parse(Model::DualSense, &report, true).unwrap();
+        let pad = parse(Sony::DualSense, &report, true).unwrap();
         assert_eq!(pad.buttons, B | DOWN | VIEW);
         assert!((pad.left_trigger - 0.5).abs() < 0.01);
     }
@@ -1105,7 +1021,7 @@ mod tests {
         // Cross, R1, Options, D-pad down-left; left stick fully up and
         // left, right stick at rest, L2 full.
         let r = dualsense_usb([0, 0, 128, 128], [255, 0], [0x20 | 5, 0x02 | 0x20, 0]);
-        let pad = parse(Model::DualSense, &r, false).unwrap();
+        let pad = parse(Sony::DualSense, &r, false).unwrap();
         assert_eq!(pad.buttons, A | RIGHT_SHOULDER | MENU | DOWN | LEFT);
         assert_eq!((pad.left_x, pad.left_y), (-1.0, 1.0));
         assert!(at_rest(pad.right_x) && at_rest(pad.right_y));
@@ -1119,8 +1035,8 @@ mod tests {
         let mut full = vec![0x31, 0x00];
         full.extend(&usb[1..]);
         full.resize(78, 0);
-        let pad = parse(Model::DualSense, &full, true).unwrap();
-        assert_eq!(pad, parse(Model::DualSense, &usb, false).unwrap());
+        let pad = parse(Sony::DualSense, &full, true).unwrap();
+        assert_eq!(pad, parse(Sony::DualSense, &usb, false).unwrap());
         assert_eq!(pad.buttons, Y | LEFT_STICK | VIEW);
         assert_eq!(
             (pad.left_x, pad.left_y, pad.right_x, pad.right_y),
@@ -1129,7 +1045,7 @@ mod tests {
         // The short report before the full ones are asked for: buttons
         // before triggers.
         let short = [0x01, 128, 128, 128, 128, 0x10, 0x01, 0, 0, 255];
-        let pad = parse(Model::DualSense, &short, true).unwrap();
+        let pad = parse(Sony::DualSense, &short, true).unwrap();
         assert_eq!(pad.buttons, X | UP | LEFT_SHOULDER);
         assert_eq!(pad.right_trigger, 1.0);
     }
@@ -1144,7 +1060,7 @@ mod tests {
         usb[7] = 0x02; // touchpad click
         usb[8] = 0;
         usb[9] = 255;
-        let pad = parse(Model::DualShock4, &usb, false).unwrap();
+        let pad = parse(Sony::DualShock4, &usb, false).unwrap();
         assert_eq!(pad.buttons, B | RIGHT | VIEW | RIGHT_STICK);
         assert_eq!(
             (pad.right_x, pad.right_y, pad.right_trigger),
@@ -1153,19 +1069,19 @@ mod tests {
         assert!(at_rest(pad.left_x) && at_rest(pad.left_y) && pad.left_trigger == 0.0);
         // The same 0x01 report on Bluetooth, before the full ones: the 10
         // bytes the pad sends then.
-        assert_eq!(parse(Model::DualShock4, &usb[..10], true), Some(pad));
+        assert_eq!(parse(Sony::DualShock4, &usb[..10], true), Some(pad));
         // The full Bluetooth report: two bytes further in.
         let mut bt = vec![0x11, 0xC0, 0x00];
         bt.extend(&usb[1..]);
         bt.resize(547, 0);
-        assert_eq!(parse(Model::DualShock4, &bt, true), Some(pad));
+        assert_eq!(parse(Sony::DualShock4, &bt, true), Some(pad));
         // Reports that are not input state, or too short.
-        assert_eq!(parse(Model::DualShock4, &[0x05, 0, 0], false), None);
-        assert_eq!(parse(Model::DualShock4, &usb[..9], false), None);
-        assert_eq!(parse(Model::DualSense, &[], false), None);
+        assert_eq!(parse(Sony::DualShock4, &[0x05, 0, 0], false), None);
+        assert_eq!(parse(Sony::DualShock4, &usb[..9], false), None);
+        assert_eq!(parse(Sony::DualSense, &[], false), None);
         // A DualShock 4 report is not a DualSense's, nor the other way.
-        assert_eq!(parse(Model::DualSense, &bt, true), None);
-        assert_eq!(parse(Model::DualShock4, &[0x31; 78], true), None);
+        assert_eq!(parse(Sony::DualSense, &bt, true), None);
+        assert_eq!(parse(Sony::DualShock4, &[0x31; 78], true), None);
     }
 
     #[test]
@@ -1199,15 +1115,15 @@ mod tests {
 
     #[test]
     fn rumble_reports_put_the_motors_where_sony_reads_them() {
-        let r = rumble_report(Model::DualSense, false, 48, 0xFF00, 0x8000);
+        let r = rumble_report(Sony::DualSense, false, 48, 0xFF00, 0x8000);
         assert_eq!(r.len(), 48);
         assert_eq!(&r[..5], &[0x02, 0x03, 0x00, 0x80, 0xFF]);
-        let r = rumble_report(Model::DualShock4, false, 32, 0x1000, 0x2000);
+        let r = rumble_report(Sony::DualShock4, false, 32, 0x1000, 0x2000);
         assert_eq!(r.len(), 32);
         assert_eq!(&r[..6], &[0x05, 0x01, 0x00, 0x00, 0x20, 0x10]);
         // Over Bluetooth the CRC ends the 78-byte report however long the
         // write is.
-        for pad in [Model::DualSense, Model::DualShock4] {
+        for pad in [Sony::DualSense, Sony::DualShock4] {
             for length in [78, 547] {
                 let r = rumble_report(pad, true, length, 0xFFFF, 0);
                 assert_eq!(r.len(), length);
@@ -1216,112 +1132,21 @@ mod tests {
                 assert!(r[78..].iter().all(|&b| b == 0));
             }
         }
-        let r = rumble_report(Model::DualSense, true, 547, 0xFFFF, 0);
+        let r = rumble_report(Sony::DualSense, true, 547, 0xFFFF, 0);
         assert_eq!(&r[..7], &[0x31, 0x00, 0x10, 0x03, 0x00, 0x00, 0xFF]);
-        let r = rumble_report(Model::DualShock4, true, 547, 0xFFFF, 0);
+        let r = rumble_report(Sony::DualShock4, true, 547, 0xFFFF, 0);
         assert_eq!(&r[..8], &[0x11, 0xC0, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFF]);
     }
 
     #[test]
     fn sony_pads_are_known_by_vendor_and_product() {
-        assert_eq!(Model::of(0x054C, 0x0CE6), Some(Model::DualSense));
-        assert_eq!(Model::of(0x054C, 0x0DF2), Some(Model::DualSense));
-        assert_eq!(Model::of(0x054C, 0x05C4), Some(Model::DualShock4));
-        assert_eq!(Model::of(0x054C, 0x09CC), Some(Model::DualShock4));
-        assert_eq!(Model::of(0x054C, 0x0BA0), Some(Model::DualShock4));
-        assert_eq!(Model::of(0x054C, 0x0268), None); // DualShock 3
-        assert_eq!(Model::of(0x045E, 0x0B12), None);
-        assert_eq!(Model::of(0x18D1, 0x9400), Some(Model::Stadia));
-        assert_eq!(Model::of(0x18D1, 0x4EE1), None); // another Google device
-    }
-
-    /// A Stadia report: id, hat, two button bytes, LX LY RX RY, L2 R2.
-    fn stadia(hat: u8, b2: u8, b3: u8, sticks: [u8; 4], triggers: [u8; 2]) -> Vec<u8> {
-        let mut r = vec![0x03, hat, b2, b3];
-        r.extend(sticks);
-        r.extend(triggers);
-        r.extend([0, 0]); // trailing bytes some firmware sends
-        r
-    }
-
-    #[test]
-    fn stadia_report_at_rest_holds_nothing() {
-        let pad = parse(Model::Stadia, &stadia(8, 0, 0, [0x80; 4], [0, 0]), true).unwrap();
-        assert_eq!(pad, PadState::default());
-        // the same report over USB
-        assert_eq!(
-            parse(Model::Stadia, &stadia(8, 0, 0, [0x80; 4], [0, 0]), false),
-            Some(pad)
-        );
-    }
-
-    #[test]
-    fn stadia_buttons_land_on_the_console_pad() {
-        for (b2, b3, bit) in [
-            (0x40, 0, VIEW),
-            (0x20, 0, MENU),
-            (0x80, 0, RIGHT_STICK),
-            (0, 0x40, A),
-            (0, 0x20, B),
-            (0, 0x10, X),
-            (0, 0x08, Y),
-            (0, 0x04, LEFT_SHOULDER),
-            (0, 0x02, RIGHT_SHOULDER),
-            (0, 0x01, LEFT_STICK),
-        ] {
-            let pad = parse(Model::Stadia, &stadia(8, b2, b3, [0x80; 4], [0, 0]), true).unwrap();
-            assert_eq!(pad.buttons, bit, "{b2:#x} {b3:#x}");
-        }
-        // Stadia, Assistant and Capture: no console button
-        let pad = parse(Model::Stadia, &stadia(8, 0x1F, 0, [0x80; 4], [0, 0]), true).unwrap();
-        assert_eq!(pad.buttons, 0);
-        for (hat_value, bits) in [(0, UP), (2, RIGHT), (3, RIGHT | DOWN), (6, LEFT), (8, 0)] {
-            let pad = parse(
-                Model::Stadia,
-                &stadia(hat_value, 0, 0, [0x80; 4], [0, 0]),
-                true,
-            )
-            .unwrap();
-            assert_eq!(pad.buttons, bits, "hat {hat_value}");
-        }
-    }
-
-    #[test]
-    fn stadia_sticks_are_up_positive_and_triggers_run_to_one() {
-        let pad = parse(
-            Model::Stadia,
-            &stadia(8, 0, 0, [0xFF, 0x00, 0x00, 0xFF], [0xFF, 0x80]),
-            true,
-        )
-        .unwrap();
-        assert_eq!((pad.left_x, pad.left_y), (1.0, 1.0)); // right, up
-        assert_eq!((pad.right_x, pad.right_y), (-1.0, -1.0)); // left, down
-        assert_eq!(pad.left_trigger, 1.0);
-        assert!((pad.right_trigger - 0.502).abs() < 0.01);
-    }
-
-    #[test]
-    fn stadia_other_reports_and_short_ones_are_not_read() {
-        assert_eq!(
-            parse(
-                Model::Stadia,
-                &[0x03, 8, 0, 0, 0x80, 0x80, 0x80, 0x80, 0],
-                true
-            ),
-            None
-        );
-        let mut r = stadia(8, 0, 0, [0x80; 4], [0, 0]);
-        r[0] = 0x01;
-        assert_eq!(parse(Model::Stadia, &r, true), None);
-    }
-
-    #[test]
-    fn stadia_rumble_report_is_0x05_and_two_motors() {
-        let r = rumble_report(Model::Stadia, true, 5, 0x1234, 0xABCD);
-        assert_eq!(r, [0x05, 0x34, 0x12, 0xCD, 0xAB]);
-        // padded to the device's output report length
-        let r = rumble_report(Model::Stadia, false, 8, 0xFFFF, 0);
-        assert_eq!(r, [0x05, 0xFF, 0xFF, 0, 0, 0, 0, 0]);
+        assert_eq!(Sony::of(0x054C, 0x0CE6), Some(Sony::DualSense));
+        assert_eq!(Sony::of(0x054C, 0x0DF2), Some(Sony::DualSense));
+        assert_eq!(Sony::of(0x054C, 0x05C4), Some(Sony::DualShock4));
+        assert_eq!(Sony::of(0x054C, 0x09CC), Some(Sony::DualShock4));
+        assert_eq!(Sony::of(0x054C, 0x0BA0), Some(Sony::DualShock4));
+        assert_eq!(Sony::of(0x054C, 0x0268), None); // DualShock 3
+        assert_eq!(Sony::of(0x045E, 0x0B12), None);
     }
 
     /// With a pad connected: rumbles each PlayStation pad for a second, then

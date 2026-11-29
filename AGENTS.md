@@ -123,6 +123,27 @@ from a capture, disassembly, memory dumps or screenshots in the tree, in
 tests, or in comments. Work on such data outside the repository and bring
 back only what you learned, in your own words.
 
+## No titles, anywhere
+
+This project does not allow the mention of any copyrighted title in any
+file. That is a rule, not a preference, and it has no exceptions.
+
+- Never write the name of a game, its publisher, its studio, its series,
+  its characters or its places: not in code, comments, tests, fixtures,
+  docs, file or folder names, switch names, log text, commit messages,
+  branch names, tags, release notes, issues or pull requests. Abbreviations
+  and initials of a name count as the name.
+- Write "the title" for the build being run, and "a title" for any other.
+  A folder or file of the title's own is named by what it holds, not by
+  what it is called.
+- A path, log line or crash file from a run can carry a name. Take the
+  name out before any of it goes into the tree, a note or a message.
+- Text taken from elsewhere (an upstream change, a pull request, a bug
+  report) is cleaned the same way before it lands. Credit the person, not
+  the title.
+- If you find a name already in the tree, remove it in the change you are
+  making and say so.
+
 ## Comments and names
 
 - Plain lowercase prose that explains why, in the voice the files already
@@ -143,3 +164,23 @@ back only what you learned, in your own words.
 - Other people have uncommitted work in the tree. Do not revert, stash or
   check out over anything you did not write.
 - Report what failed as plainly as what worked.
+
+## Checks the tree is held to (from upstream's repository notes)
+
+- CI is green when three commands pass: `cargo clippy --workspace
+  --all-targets --locked -- -D warnings`, the same with `--all-features`,
+  and `cargo test --workspace --locked`. The suite needs no game data and
+  no GPU; a test that needs either returns early when it is not there.
+- `cargo test --workspace` never compiles `crates/victory-gpu/tests/replay*.rs`
+  (they need the `diagnostics` feature); run `cargo test -p victory-gpu
+  --features diagnostics` when touching replay.
+- `cargo xtask policy --staged` (the pre-commit hook) refuses a new `.bin`,
+  `.png` or `.log`, any file over the size limit in `xtask/src/policy.rs`
+  (1 MiB), and long hex or base64 runs. A violation that lands needs a
+  history rewrite, not a follow-up commit.
+- There is no `cargo fmt` gate and the tree is not rustfmt-clean: never run
+  `cargo fmt`, and do not reformat lines you did not otherwise change.
+- Switches are read through `toggled!` (on unless exactly `0`) and
+  `asked_for!` (on only with `1`) in `crates/victory-gpu/src/switch.rs`,
+  cached once per run.
+- `*.ps1` and `*.cmd` are CRLF, everything else LF (`.gitattributes`).
