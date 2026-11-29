@@ -251,6 +251,9 @@ function Read-Pick([string]$title, [string[]]$labels, [object[]]$values, $curren
 }
 
 $c = Limit-ToCard (Read-Last)
+# P: the perf logger after each run (`Perf Logger.ps1`, beside this script): on while this file says so.
+$perfAuto = Join-Any (Join-Any $home2 'perf') 'after-each-run.txt'
+$perfOn = (Test-Path -LiteralPath $perfAuto) -and ((Get-Content -LiteralPath $perfAuto -Raw) -match 'on')
 do {
 $gameProblems = @(Test-GameDir $gameDir)
 Clear-Host
@@ -280,8 +283,10 @@ Write-Host '  W. Precompile first: every shader and the pipelines earlier runs u
 Write-Host '     last choice (once after an update or a new driver; a minute or a few, and closing'
 Write-Host '     the window stops it: the next W goes on where it stopped)'
 Write-Host '  G. Game folder: pick it and check that the game is all there'
+Write-Host "  P. Performance report after each run: $(if ($perfOn) { 'ON' } else { 'off' }) (P switches it; the report is uploaded"
+Write-Host '     to the repository when the GitHub CLI is signed in)'
 Write-Host ''
-$a = ([string](Read-Host 'Enter starts the last choice, or pick 1-7 / C / W / G')).Trim()
+$a = ([string](Read-Host 'Enter starts the last choice, or pick 1-7 / C / W / G / P')).Trim()
 if ($a -ieq 'G') {
   $picked = Select-GameDir $gameDir
   if ($picked) { $gameDir = $picked; $game = Join-Any $gameDir 'game_scarlett_master.exe' }
@@ -289,7 +294,12 @@ if ($a -ieq 'G') {
   if ($DryRun) { Write-Output "DRYRUN game: $gameDir" }
   Read-Host 'Enter to go back to the menu' | Out-Null
 }
-} while ($a -ieq 'G')
+if ($a -ieq 'P') {
+  $perfOn = -not $perfOn
+  if (-not $DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $perfAuto) | Out-Null; Set-Content -LiteralPath $perfAuto -Value $(if ($perfOn) { 'on' } else { 'off' }) }
+  if ($DryRun) { Write-Output "DRYRUN perf: $perfOn" }
+}
+} while ($a -ieq 'G' -or $a -ieq 'P')
 $warm = $a -ieq 'W'
 if ($presets.Contains($a)) {
   foreach ($k in 'Name', 'Console', 'Res', 'Dlss', 'Fg', 'Fps') { $c[$k] = $presets[$a][$k] }
@@ -407,8 +417,19 @@ $ErrorActionPreference = 'Continue'
 # Straight to this window, not through a filter: `victory play` asks questions on a line of their own
 # (download NVIDIA's DLSS files? AMD's FSR 3 files? Direct3D 12's update? MFG Unlocker?), and a filter
 # would hold them back until the line ends: the start looked frozen, waiting for an answer not shown.
+$started = Get-Date
 & $exe @playArgs
 $code = $LASTEXITCODE
 Pop-Location
 Write-Host "VIctory-NVIDIA-RT exited (code $code)." -ForegroundColor Cyan
+if ($perfOn) {
+  $runLog = Get-ChildItem -LiteralPath (Join-Any $home2 'logs') -Filter 'play-*.log' -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -ge $started } | Sort-Object LastWriteTime | Select-Object -Last 1
+  $logger = Join-Any $PSScriptRoot 'Perf Logger.ps1'
+  if ($runLog -and (Test-Path -LiteralPath $logger)) {
+    Write-Host ''
+    Write-Host 'Performance report (P in the menu switches it off):' -ForegroundColor Cyan
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $logger -Log $runLog.FullName -Preset $c.Name -VictoryHome $home2 -NoPause
+  } elseif (-not $runLog) { Write-Host 'No log of this run to report on.' -ForegroundColor Yellow }
+}
 Read-Host 'Enter to close' | Out-Null
