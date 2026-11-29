@@ -8,6 +8,8 @@ repository's key stays in Cloudflare and is never in the zip.
 dropped, text is kept short and plain, settings with paths are left out), names the file itself,
 keeps no sender address, and takes at most 12 reports an hour from one place.
 
+Live at https://victory-perf.helmxgaming.workers.dev (Perf Logger's `$DefaultRelay`).
+
 ## Setting it up (once, about 15 minutes, no programs to install)
 
 1. **A GitHub key for this repository only.** GitHub > Settings > Developer settings > Personal access

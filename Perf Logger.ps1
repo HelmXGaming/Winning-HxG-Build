@@ -41,7 +41,7 @@ trap {
 }
 $inv = [Globalization.CultureInfo]::InvariantCulture
 # The relay's address once it is deployed (https://<name>.<account>.workers.dev).
-$DefaultRelay = ''
+$DefaultRelay = 'https://victory-perf.helmxgaming.workers.dev'
 if (-not $Relay) { $Relay = if ($env:VICTORY_PERF_RELAY) { $env:VICTORY_PERF_RELAY } else { $DefaultRelay } }
 $Relay = $Relay.TrimEnd('/')
 if (-not $VictoryHome) { $VictoryHome = if ($env:VICTORY_HOME) { $env:VICTORY_HOME } else { [IO.Path]::Combine($env:LOCALAPPDATA, 'victory-nvidia-rt') } }
