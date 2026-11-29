@@ -11,8 +11,9 @@
 #   Perf Logger.cmd -Log <file>      reports on that log
 #   -NoUpload                        keeps the report on this PC only
 #
-# Uploading needs the GitHub CLI (https://cli.github.com), signed in (`gh auth login`) with an account
-# that can write to the repository. Without it the report is kept on this PC
+# Uploading goes through the relay (perf-relay\worker.js, $DefaultRelay below): no account needed, and
+# the relay stores the report in the repository. Without a relay, the GitHub CLI (`gh auth login`, an
+# account that can write to the repository) is used. Every report is also kept on this PC
 # (%LOCALAPPDATA%\victory-nvidia-rt\perf). The first upload shows the report and asks first.
 param(
   [string]$Log = '',
@@ -20,6 +21,9 @@ param(
   [switch]$NoUpload,
   [string]$Preset = '',
   [string]$VictoryHome = '',
+  # The relay that stores reports for everyone (perf-relay\worker.js, a Cloudflare Worker): its
+  # address, or VICTORY_PERF_RELAY, or $DefaultRelay below. Without one, the GitHub CLI is used.
+  [string]$Relay = '',
   [string]$Repo = 'HelmXGaming/victory-fork',
   [string]$Branch = 'perf-reports',
   [int]$SkipSeconds = 60,
@@ -36,6 +40,10 @@ trap {
   exit 3
 }
 $inv = [Globalization.CultureInfo]::InvariantCulture
+# The relay's address once it is deployed (https://<name>.<account>.workers.dev).
+$DefaultRelay = ''
+if (-not $Relay) { $Relay = if ($env:VICTORY_PERF_RELAY) { $env:VICTORY_PERF_RELAY } else { $DefaultRelay } }
+$Relay = $Relay.TrimEnd('/')
 if (-not $VictoryHome) { $VictoryHome = if ($env:VICTORY_HOME) { $env:VICTORY_HOME } else { [IO.Path]::Combine($env:LOCALAPPDATA, 'victory-nvidia-rt') } }
 $logs = [IO.Path]::Combine($VictoryHome, 'logs')
 $perf = [IO.Path]::Combine($VictoryHome, 'perf')
@@ -222,6 +230,18 @@ function Find-Gh {
 }
 
 function Send-Report([string]$json, [string]$fileName) {
+  if ($Relay) {
+    try {
+      [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+      $answer = Invoke-RestMethod -Method Post -Uri "$Relay/report" -ContentType 'application/json' -UserAgent 'victory-perf-logger' `
+        -Body ([Text.UTF8Encoding]::new($false).GetBytes($json)) -TimeoutSec 60
+      Write-Host "  Uploaded: $($answer.stored)" -ForegroundColor Green
+    } catch {
+      $why = $_.ErrorDetails.Message; if (-not $why) { $why = $_.Exception.Message }
+      Write-Host "  Not uploaded: $why" -ForegroundColor Yellow
+    }
+    return
+  }
   $gh = Find-Gh
   if (-not $gh) { Write-Host '  Not uploaded: the GitHub CLI is not installed (https://cli.github.com, then `gh auth login`).' -ForegroundColor Yellow; return }
   $ErrorActionPreference = 'Continue'
@@ -258,7 +278,8 @@ if (-not $NoUpload) {
     Write-Host ''
     Write-Host 'This is what would be uploaded (only this time it is shown first):' -ForegroundColor Cyan
     Write-Host $json
-    $go = (Read-Host "Upload it to $Repo, branch $Branch? From now on reports upload without asking [y/N]") -match '^[yY]'
+    $where = if ($Relay) { "the VIctory-NVIDIA-RT performance reports ($Relay)" } else { "$Repo, branch $Branch" }
+    $go = (Read-Host "Upload it to $where? From now on reports upload without asking [y/N]") -match '^[yY]'
     if ($go) { Set-Content -LiteralPath $ok -Value 'yes' }
   }
   if ($go) { Send-Report $json $fileName } else { Write-Host '  Not uploaded.' }
