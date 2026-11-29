@@ -3391,6 +3391,12 @@ fn staging(resource: This, copy: &crate::resource::HostTexture, first: u32) -> O
             Some(&mut total),
         );
     }
+    // A description the device cannot lay out (no bytes, or `u64::MAX` for an
+    // invalid one): no staging, rather than a buffer of that size (from
+    // CHECK6960/Victory-Nvidia-optimized bd91cb7).
+    if total == 0 || total == u64::MAX {
+        return None;
+    }
     // On the card's way (`VICTORY_GPU_DETILE`): the dispatches, if every
     // subresource can be detiled so, and the buffer they write. Only full
     // textures starting at mip 0 use the GPU path so `footprints` matches
