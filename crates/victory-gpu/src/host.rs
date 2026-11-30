@@ -1832,6 +1832,7 @@ fn create() -> anyhow::Result<Host> {
             let amd = crate::indirect::amd(&device);
             let forced = std::env::var_os("VICTORY_HOST_RDNA").is_some_and(|v| v == "1");
             victory_shader::emit::set_host_rdna(forced || amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64);
+            victory_shader::emit::set_host_nvidia(crate::indirect::vendor(&device) == Some(0x10DE));
         }
         // Whether the card's ray tracing cores can be reached from the
         // translated programs (tier 1.1), noted from the device being made;
