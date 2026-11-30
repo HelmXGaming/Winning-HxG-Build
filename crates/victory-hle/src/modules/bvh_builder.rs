@@ -466,6 +466,15 @@ struct Made {
     static_bottom: AtomicU64,
     static_geometries: [AtomicU64; 2],
     static_ranges: [AtomicU64; 3],
+    /// Statics keyed by [`STATIC_EXTENT_LEAST`] because their packed header did
+    /// not read when the unpacking was recorded: their leaf tables are scanned
+    /// over 256 bytes alone. Taken by the standing line, a relaxed add each.
+    keyed_short: AtomicU64,
+    /// Pages of the unpacked bottom levels' geometry ranges given a place before
+    /// the unpacking ([`geometry_ready`]); the pages with no place at the
+    /// submission and those that differed from the recording come from
+    /// `victory_gpu::title_ranges_late`.
+    geometry_placed: AtomicU64,
 }
 
 static MADE: Made = Made {
@@ -488,6 +497,8 @@ static MADE: Made = Made {
     static_bottom: AtomicU64::new(0),
     static_geometries: [const { AtomicU64::new(0) }; 2],
     static_ranges: [const { AtomicU64::new(0) }; 3],
+    keyed_short: AtomicU64::new(0),
+    geometry_placed: AtomicU64::new(0),
 };
 
 /// Where a geometry's ranges lie, by place in [`Made::ranges`].
@@ -675,6 +686,16 @@ fn stamps_on() -> bool {
     stats_on() || victory_gpu::rt_on()
 }
 
+/// `VICTORY_RT_GEOMETRY_READY=1` makes the vertex and index ranges of
+/// unpacked bottom levels ready by address before the title's unpacking
+/// call and takes them again when the list is submitted
+/// ([`geometry_ready`]). Off unless "1": the modes that run the title's own
+/// walk (`victory_gpu::rt_on`) unpack from other bytes with it. Read once.
+fn geometry_ready_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_RT_GEOMETRY_READY").is_some_and(|v| v == "1"))
+}
+
 /// Calls of each kind logged in full, at most.
 const TRACED: u64 = 12;
 /// Bytes of a description of unknown length that are logged, at most.
@@ -841,6 +862,9 @@ fn report() {
     let take = |a: &AtomicU64| a.swap(0, Relaxed);
     // What the calls named, as the title counted them.
     let (built, unpacked) = (take(&COUNTS.structures[BUILD]), take(&COUNTS.structures[REHYDRATE]));
+    let keyed_short = take(&MADE.keyed_short);
+    let geometry_placed = take(&MADE.geometry_placed);
+    let [geometry_none, geometry_differed] = victory_gpu::title_ranges_late();
     // What the builds and copies were, from their descriptions: taken here,
     // once, for this line and the stats line.
     let made = Taken {
@@ -864,7 +888,8 @@ fn report() {
         "ray tracing (VICTORY_RT_NATIVE), over {frames:.0} frames in {seconds:.1} s: structures built {:.1}/s ({:.2} a frame: \
          {:.2} bottom, {:.2} top, {:.2} of them updates), {:.0} instances a top level; unpacked {:.1}/s; copies a frame: \
          compact {:.2}, clone {:.2}, other {:.2}; traced: {:.1} dispatches and {:.1} draws a frame walk the structures; \
-         {:.1} calls/s of the builder, {:.3} ms/s in the title's library and {:.3} ms/s in ours ({}), on the title's threads",
+         {:.1} calls/s of the builder, {:.3} ms/s in the title's library and {:.3} ms/s in ours ({}), on the title's threads; statics keyed short {}; \
+         statics' geometry pages: placed before the unpacking {}, with no place at the submission {}, differing at the submission from the recording {}",
         built as f64 / seconds,
         a_frame(built),
         a_frame(made.bottom),
@@ -881,6 +906,10 @@ fn report() {
         library as f64 / 1e6 / seconds,
         ours as f64 / 1e6 / seconds,
         ours_said(&ours_by, seconds),
+        keyed_short,
+        geometry_placed,
+        geometry_none,
+        geometry_differed,
     );
     if stamps_on() || victory_gpu::structure_sizes_early() {
         stats_line(frames, &made);
@@ -957,7 +986,9 @@ fn stamp_how(key: u64, native: bool) -> &'static str {
 /// (check guided; all 0 in check mode): the walks guided, the first traces
 /// the title's top level did not agree with (must be 0) and those with no
 /// leaf; the steps the walks took, the declines also as a part of the walks
-/// guided; after done, the nearer commits (must be 0) and the title's hits
+/// guided; after done, the nearer commits (must be 0 in check guided; in check
+/// native the field carries `LATE_COMMIT` with its other meaning, a lower bound
+/// that [`native_said`] says) and the title's hits
 /// an ended walk skips; the title's tests of the card's triangle with those
 /// whose distance, barycentrics or face are off the card's; and the node
 /// tests of the guided part, a walk, with the walks past the long mark.
@@ -1015,18 +1046,67 @@ fn check_said(c: &victory_gpu::RtCheck) -> String {
 /// for each instance entered or declined); the lanes left to the title's own
 /// walk; the title's hits short of the driven walk's extent, as most lost,
 /// with its part of the leaves handed; and the instances a recognised mask
-/// would have hidden (must be 0 for the mask to be asked for). The parts a
-/// walk are over the walks driven (1 for none), the lost part over the leaves
-/// handed (1 for none).
-/// Totals since the last line.
+/// would have hidden (must be 0 for the mask to be asked for); last, the lanes left
+/// to the title's own walk told apart by cause (they add up to that count): sent
+/// astray, at a later step, and at the first step a procedural candidate, a page of
+/// the title's structure with no copy (or an instance past a 32-bit pointer), an
+/// instance node that does not hold the index (its dword 28 holding the index in
+/// its low 16 bits only, another instance's number, or neither), a walk not at the
+/// root, an instance with no table, a (geometry, primitive) outside its table, no
+/// entry, an entry that is not an element of the bottom level, and a node holding
+/// another leaf; then, with the places asked for, the resolved lanes whose instance
+/// node is not at the place of their own index. The lost part
+/// says how many of the title's hit tests, and in how many walks, came after the
+/// card's end, and of those how many in walks whose card found no candidate, then
+/// the walks whose own walk after the card's end committed nearer than the extent
+/// it began with, at a node test after the commit (a lower bound: a commit in the
+/// walk's last node is not seen). The own walk's causes carry the empty and conflicting places
+/// (with those past the header's count), the no entries at the first step that are
+/// in a static's bottom level and the later steps' causes; the card's
+/// triangle clause says what the title's test of the presented triangle disagreed
+/// on (in statics, with the test a miss, with the ray off or the same, on the face
+/// alone), the instances offered with another id and the declines the mask would
+/// have hidden. `mask wrong` and the declines are not counted without
+/// `VICTORY_RT_HW_MASK=1`, which the line says. The parts a walk are over the
+/// walks driven (1 for none), the lost part over the walks that were not left to
+/// the title's own (1 for none). Totals since the last line.
 fn native_said(c: &victory_gpu::RtCheck) -> String {
     let walks = c.native.max(1) as f64;
+    // (without the mask asked for, check native does not make these two counts)
+    let (mask_wrong, hidden) = if c.mask_counted {
+        (c.mask_wrong.to_string(), c.declined_hidden.to_string())
+    } else {
+        ("not counted".to_string(), "not counted".to_string())
+    };
+    // (the later steps' causes, in `rt_count::OWN_LATER_BY` order)
+    const LATER: [&str; 13] = [
+        "procedural",
+        "no copy",
+        "names itself in 16 bits",
+        "names another",
+        "names none",
+        "place empty",
+        "place conflict",
+        "not at root",
+        "no table",
+        "outside table",
+        "no entry",
+        "not an element",
+        "other leaf",
+    ];
+    let later: Vec<String> = LATER.iter().zip(c.own_later_by).map(|(what, n)| format!("{what} {n}")).collect();
     // (a walk takes one round to begin, and one for every instance entered or declined)
     let rounds = 1.0 + (c.rounds + c.entered + c.declined_instance) as f64 / walks;
     format!(
         "ray tracing native check {}: native {} (not whole {}, no slot {}); instances entered {}, declined {}; \
          leaves handed {} ({:.1} a walk), commits {}; rounds {} ({:.1} a walk); left to the title's own walk {}; \
-         lost at most {} ({:.1e} of the handed); mask wrong {}",
+         lost at most {} tests in {} walks ({:.1e} of the walks that ended; on a miss {} tests in {} walks), \
+         nearer commits after the end {}; mask wrong {}; \
+         own walk by cause: stray {}, later {} (by cause: {}), procedural {}, no copy {}, names itself in 16 bits {}, \
+         names another {}, names none {}, place empty {} (past {}), place conflict {}, not at root {}, no table {}, \
+         outside table {}, no entry {} (statics {}), not an element {}, other leaf {}; places moved {}; \
+         the card's triangle: statics {} (t off {}), title missed {}, ray off {} (t off with the ray the same {}), \
+         facing only {}; instances offered with another id {}; declines the mask hides {}",
         program_name(c.key),
         c.native,
         c.not_whole,
@@ -1040,8 +1120,39 @@ fn native_said(c: &victory_gpu::RtCheck) -> String {
         rounds,
         c.nat_own,
         c.native_lost,
-        c.native_lost as f64 / c.leaf_given.max(1) as f64,
-        c.mask_wrong,
+        c.native_lost_walks,
+        c.native_lost_walks as f64 / c.native.saturating_sub(c.nat_own).max(1) as f64,
+        c.lost_on_miss,
+        c.lost_on_miss_walks,
+        c.late_commit,
+        mask_wrong,
+        c.own_stray,
+        c.own_later,
+        later.join(", "),
+        c.own_procedural,
+        c.own_unmapped,
+        c.own_named_low,
+        c.own_named_other,
+        c.own_named_none,
+        c.own_place_empty,
+        c.place_empty_past,
+        c.own_place_conflict,
+        c.own_root,
+        c.own_no_table,
+        c.own_entry_out,
+        c.own_no_entry,
+        c.own_no_entry_static,
+        c.own_not_element,
+        c.own_other_leaf,
+        c.place_moved,
+        c.leaf_tested_static,
+        c.t_off_static,
+        c.t_miss,
+        c.ray_off,
+        c.t_off_ray_same,
+        c.facing_only,
+        c.id_off,
+        hidden,
     )
 }
 
@@ -1697,6 +1808,51 @@ extern "system" fn prebuild_info(this: *mut c_void, inputs: *const Inputs, strea
     }
 }
 
+/// The triangle geometries of the bottom levels of the `count` unpackings at
+/// `descs`, as the title's unpacking stage reads them: those that read as
+/// triangles ([`ranges_read`] names a range for them). Read through the
+/// kernel once an unpacking call; the descriptions are owned, since the
+/// ranges are asked again when the list is submitted
+/// ([`geometry_ranges`]).
+fn geometry_read(descs: *const BuildDesc, count: u32) -> Vec<GeometryDesc> {
+    if descs.is_null() {
+        return Vec::new();
+    }
+    let mut geometries = Vec::new();
+    for n in 0..count.min(BATCH_MOST) as usize {
+        // SAFETY: `count` descriptions at `descs`, as the title says.
+        let desc = unsafe { descs.add(n).read_unaligned() };
+        if desc.inputs.kind != BOTTOM_LEVEL {
+            continue;
+        }
+        geometries.extend(read_geometries(&desc.inputs).into_iter().flatten().filter(|d| ranges_read(d, victory_gpu::read_title_memory).is_some()));
+    }
+    geometries
+}
+
+/// The vertex and index ranges ([`ranges_read`]) of `geometries`, as the
+/// title memory holds them now: a cluster stream's length is read from its
+/// header, which is not there before the title has streamed it in.
+fn geometry_ranges(geometries: &[GeometryDesc]) -> Vec<(u64, u64)> {
+    geometries.iter().filter_map(|d| ranges_read(d, victory_gpu::read_title_memory)).flatten().flatten().collect()
+}
+
+/// For the unpacking being recorded on `list`: the ranges of `geometries`
+/// are given a place by address now (`victory_gpu::title_ranges_ready`), and
+/// taken whole from title memory when the list is submitted
+/// (`victory_gpu::title_ranges_retake`). The unpacking stage reads a static's
+/// vertices and indices through the by-address memory, where a page with no
+/// place reads as zeros and is placed a frame late, under the faults'
+/// budget; and the title may stream the geometry in after the call is
+/// recorded, so the bytes the arenas hold are those of the submission, not of
+/// the recording. The leaves the stage writes stay wrong for the life of the
+/// static otherwise. Counted in [`Made::geometry_placed`] and by
+/// `victory_gpu::title_ranges_late`.
+fn geometry_ready(list: *const c_void, geometries: Vec<GeometryDesc>) {
+    MADE.geometry_placed.fetch_add(victory_gpu::title_ranges_ready(&geometry_ranges(&geometries)), Relaxed);
+    victory_gpu::title_ranges_retake(list, Box::new(move || geometry_ranges(&geometries)));
+}
+
 /// `count` packed structures unpacked, recorded on `list`: each of `descs`
 /// names where the packed bytes are and where the structure goes; `more` is
 /// an array of one value a structure (not named publicly).
@@ -1735,6 +1891,15 @@ extern "system" fn rehydrate_batched(
         let ours = Instant::now();
         statics(descs, count);
         OURS_NANOS[OURS_REHYDRATE_STATICS].fetch_add(nanos(ours.elapsed()), Relaxed);
+    }
+    // With the hardware's structures on and `VICTORY_RT_GEOMETRY_READY=1`: the
+    // geometry the unpacking reads is made ready by address first and taken
+    // again when the list is submitted.
+    if geometry_ready_on() && victory_gpu::rt_on() {
+        let geometries = geometry_read(descs, count);
+        if !geometries.is_empty() {
+            geometry_ready(list.cast_const(), geometries);
+        }
     }
     let stamp = stamps_on().then(|| victory_gpu::call_stamp_begin(list.cast_const(), STAMP_REHYDRATE)).flatten();
     let started = Instant::now();
@@ -1816,7 +1981,13 @@ fn hw_statics(this: *mut c_void, descs: *const BuildDesc, count: u32) -> Vec<Bot
                 let packed = victory_gpu::packed_structure_len(desc.dest);
                 // (A builder's size of 0 says nothing: the header alone.)
                 let most = if needs.result == 0 { u64::MAX } else { needs.result };
-                packed.map_or(STATIC_EXTENT_LEAST, |len| len.min(most))
+                packed.map_or_else(
+                    || {
+                        MADE.keyed_short.fetch_add(1, Relaxed);
+                        STATIC_EXTENT_LEAST
+                    },
+                    |len| len.min(most),
+                )
             }
             // (Not sized: refused by its geometry when it is planned.)
             _ => 0,
@@ -2014,6 +2185,31 @@ mod tests {
         assert_eq!((box_count(&boxes), triangle_count(&boxes), format_key(&boxes)), (5, 0, 1 << 24));
     }
 
+    /// The title memory an unpacking reads is the vertex and index ranges of
+    /// its bottom levels' triangle geometries; a top level, a null array and
+    /// a geometry that does not read name none, and a count past the batch's
+    /// bound is not followed. The ranges are asked of the owned descriptions
+    /// again (the submission's retake does).
+    #[test]
+    fn an_unpackings_geometry_ranges_are_those_of_its_bottom_levels() {
+        let geometries = [triangles_of(57, 36, 20), triangles_of(0, 0, 9)];
+        let bottom = Inputs { kind: BOTTOM_LEVEL, flags: 0, count: 2, layout: LAYOUT_ARRAY, descs: geometries.as_ptr() as u64 };
+        let broken = [GeometryDesc { vertex_stride: 0, ..geometries[0] }];
+        let unread = Inputs { count: 1, descs: broken.as_ptr() as u64, ..bottom };
+        let descs = [
+            BuildDesc { dest: 0xd_0000_0000, inputs: bottom, source: 0xd_0000_0000, scratch: 0 },
+            BuildDesc { dest: 0xd_0001_0000, inputs: Inputs { kind: TOP_LEVEL, ..bottom }, source: 0, scratch: 0 },
+            BuildDesc { dest: 0xd_0002_0000, inputs: unread, source: 0xd_0002_0000, scratch: 0 },
+        ];
+        let read = geometry_read(descs.as_ptr(), 3);
+        assert_eq!(read.len(), 2);
+        // Two indices and vertices of the first geometry (36 16-bit indices,
+        // 20 vertices of 12 bytes), the second's vertices alone (no indices).
+        assert_eq!(geometry_ranges(&read), vec![(0x1_0000_0000, 72), (0x2_0000_0000, 19 * 12 + 12), (0x2_0000_0000, 8 * 12 + 12)]);
+        assert!(geometry_read(std::ptr::null(), 3).is_empty());
+        assert!(geometry_read(descs.as_ptr(), 0).is_empty());
+    }
+
     /// Check mode's line names the program as the trace line does and says
     /// every count, the bound's and the misses' as parts of the hits.
     #[test]
@@ -2081,18 +2277,68 @@ mod tests {
             rounds: 250,
             nat_own: 6,
             native_lost: 2,
+            lost_on_miss: 1,
             mask_wrong: 0,
+            own_stray: 1,
+            own_later: 2,
+            own_procedural: 0,
+            own_unmapped: 1,
+            own_named_low: 3,
+            own_named_other: 5,
+            own_named_none: 0,
+            place_moved: 7,
+            own_root: 0,
+            own_no_table: 0,
+            own_entry_out: 0,
+            own_no_entry: 1,
+            own_no_entry_static: 1,
+            own_not_element: 1,
+            own_other_leaf: 0,
             ..Default::default()
+        };
+        let mut later_by = [0u64; 13];
+        later_by[0] = 1;
+        later_by[10] = 1;
+        let c = victory_gpu::RtCheck {
+            own_place_empty: 4,
+            place_empty_past: 2,
+            own_place_conflict: 1,
+            own_later_by: later_by,
+            native_lost_walks: 1,
+            lost_on_miss_walks: 1,
+            late_commit: 3,
+            leaf_tested_static: 9,
+            t_off_static: 8,
+            t_miss: 7,
+            ray_off: 6,
+            t_off_ray_same: 5,
+            facing_only: 4,
+            id_off: 3,
+            declined_hidden: 2,
+            mask_counted: true,
+            ..c
         };
         assert_eq!(
             native_said(&c),
             "ray tracing native check #123456789abcdef: native 100 (not whole 4, no slot 3); instances entered 150, declined 50; \
              leaves handed 200 (2.0 a walk), commits 90; rounds 250 (5.5 a walk); left to the title's own walk 6; \
-             lost at most 2 (1.0e-2 of the handed); mask wrong 0"
+             lost at most 2 tests in 1 walks (1.1e-2 of the walks that ended; on a miss 1 tests in 1 walks), \
+             nearer commits after the end 3; mask wrong 0; \
+             own walk by cause: stray 1, later 2 (by cause: procedural 1, no copy 0, names itself in 16 bits 0, names another 0, \
+             names none 0, place empty 0, place conflict 0, not at root 0, no table 0, outside table 0, no entry 1, \
+             not an element 0, other leaf 0), procedural 0, no copy 1, names itself in 16 bits 3, names another 5, \
+             names none 0, place empty 4 (past 2), place conflict 1, not at root 0, no table 0, outside table 0, no entry 1 (statics 1), \
+             not an element 1, other leaf 0; places moved 7; \
+             the card's triangle: statics 9 (t off 8), title missed 7, ray off 6 (t off with the ray the same 5), \
+             facing only 4; instances offered with another id 3; declines the mask hides 2"
         );
+        // Without the mask asked for the check never made the two counts of it: the line says so.
+        let unmasked = victory_gpu::RtCheck { mask_counted: false, ..c };
+        let said = native_said(&unmasked);
+        assert!(said.contains("mask wrong not counted;") && said.ends_with("declines the mask hides not counted"), "{said}");
         let none = native_said(&victory_gpu::RtCheck::default());
         assert!(none.starts_with("ray tracing native check #other: native 0 (not whole 0, no slot 0)"), "{none}");
-        assert!(none.contains("rounds 0 (1.0 a walk)") && none.ends_with("mask wrong 0"), "{none}");
+        assert!(none.contains("rounds 0 (1.0 a walk)") && none.contains("other leaf 0; places moved 0; the card's triangle: statics 0"), "{none}");
         assert!(!none.contains("NaN") && !none.contains("inf"), "{none}");
         // The seal's clause is appended with its separator, or not at all.
         assert_eq!(seal_part(String::new()), "");

@@ -147,15 +147,34 @@ pub(crate) fn long_ago(moment: u64, ms: u64, frames: u64) -> bool {
     (now >> 32).saturating_sub(moment >> 32) >= frames && tenths * 100 >= ms
 }
 
+/// What the log says when a host command list did not close: the driver's
+/// error, and, when it is "out of memory" (`0x8007000E`), that it is that
+/// and not a bad command. Only the head: [`close_failure_message`] appends the
+/// memory figures ([`out_of_memory_figures`]), the same ones a refused reset
+/// gives. A refusal for want of memory was reported as "a command recorded
+/// into it was invalid" in every 16 GB PC run that ended there.
+pub(crate) fn close_failure_text(error: &windows::core::Error) -> String {
+    if error.code() != windows::Win32::Foundation::E_OUTOFMEMORY {
+        return format!("a host command list did not close ({error}): a command recorded into it was invalid");
+    }
+    format!("a host command list did not close: the driver ran out of memory ({error})")
+}
+
+/// [`close_failure_text`] with, for a refusal for want of memory, the memory
+/// figures read now (free RAM and commit, both memory groups of the card).
+pub(crate) fn close_failure_message(error: &windows::core::Error) -> String {
+    let mut text = close_failure_text(error);
+    if error.code() == windows::Win32::Foundation::E_OUTOFMEMORY {
+        out_of_memory_figures(&mut text);
+    }
+    text
+}
+
 /// Available physical RAM on the host in bytes, from `GlobalMemoryStatusEx`.
 pub(crate) fn available_physical_ram() -> Option<u64> {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    // SAFETY: plain data the call fills in.
-    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-    // SAFETY: a sized structure.
-    let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
-    ok.then_some(m.ullAvailPhys)
+    // Through the residency module's status, so `VICTORY_HOST_RAM_MB`
+    // (a PC taken as having less RAM) reaches every reader of free RAM.
+    crate::residency::memory_status().map(|m| m.ullAvailPhys)
 }
 
 /// How long host copies of textures the title fills must have been idle to
@@ -361,6 +380,7 @@ pub(crate) fn mapped(device: &ID3D12Device) -> windows::core::Result<()> {
     if !wait_resident() {
         return Ok(());
     }
+    let _fb = crate::frame_bound::new_memory();
     let started = std::time::Instant::now();
     let flushed = ASIDE.wait(|aside| -> windows::core::Result<()> {
         // SAFETY: plain object creation; the objects the list names are kept.
@@ -509,6 +529,7 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
     if !wait_resident() {
         return Ok(());
     }
+    let _fb = crate::frame_bound::new_memory();
     let started = std::time::Instant::now();
     let object: ID3D12Pageable = object.cast()?;
     // SAFETY: a live heap or resource of the device's.
@@ -1410,6 +1431,22 @@ pub fn on_failure(report: fn(&str) -> !) {
 /// the debug layer's first error, if any (`VICTORY_D3D12_DEBUG=1` in a
 /// diagnostics build names the command).
 pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
+    fail_with(what, true)
+}
+
+/// [`fail`] for a failure whose text already names the command (the close
+/// autopsy's): without the hint to run a diagnostics build to find it.
+pub(crate) fn fail_named(what: std::fmt::Arguments) -> ! {
+    fail_with(what, false)
+}
+
+/// Whether the device has been removed (a plain query; false with no host GPU).
+pub(crate) fn device_removed() -> bool {
+    // SAFETY: a plain query.
+    host().is_some_and(|host| unsafe { host.device.GetDeviceRemovedReason() }.is_err())
+}
+
+fn fail_with(what: std::fmt::Arguments, hint: bool) -> ! {
     let mut text = what.to_string();
     if let Some(host) = host() {
         // SAFETY: a plain query.
@@ -1419,7 +1456,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         }
         match host.log_messages() {
             Some(first) => text.push_str(&format!("; debug layer: {first}")),
-            None if host.messages.is_none() => text.push_str(
+            None if host.messages.is_none() && hint => text.push_str(
                 "; a diagnostics build with VICTORY_D3D12_DEBUG=1 names the command",
             ),
             None => {}
@@ -1432,6 +1469,109 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     match ON_FAILURE.get() {
         Some(report) => report(&text),
         None => std::process::abort(),
+    }
+}
+
+/// The steps of a host list's close, in order ([`HostList::close_steps`]).
+pub(crate) const CLOSE_STEPS: usize = 12;
+const CLOSE_STEP_NAMES: [&str; CLOSE_STEPS] = [
+    "flush_indirect",
+    "program_stamps end_run",
+    "leave_mesh",
+    "twins_to_depth",
+    "textures_back",
+    "indirect_common",
+    "batches_common",
+    "between_common",
+    "card_budget_out",
+    "take_coming",
+    "cardmeter ends",
+    "diagnostics stamps",
+];
+
+/// Closes of host lists that fail are counted instead of ending the run, on
+/// a thread that asked for it: the close autopsy replays a recording on a
+/// list of its own, and a replay that fails is the answer, not a crash.
+pub(crate) mod quiet {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Whether this thread is inside [`quietly`], and the closes that
+        /// failed there.
+        static QUIET: Cell<(bool, u32)> = const { Cell::new((false, 0)) };
+    }
+
+    /// Whether this thread's failed closes are counted and not fatal.
+    pub(crate) fn active() -> bool {
+        QUIET.with(|q| q.get().0)
+    }
+
+    /// A close failed on this thread inside [`quietly`].
+    pub(crate) fn failed() {
+        QUIET.with(|q| {
+            let (on, n) = q.get();
+            q.set((on, n.saturating_add(1)));
+        });
+    }
+
+    thread_local! {
+        /// Resets of a host list that failed on this thread while it was
+        /// inside [`quietly`], over the thread's life (a reader takes the
+        /// difference before and after what it ran).
+        static RESETS: Cell<u32> = const { Cell::new(0) };
+        /// Whether this thread is replaying a recording on a list of the
+        /// autopsy's own that is never submitted ([`on_scratch`]).
+        static SCRATCH: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// A reset of a host list failed on this thread inside [`quietly`]: the
+    /// list is left as it is and the caller must not trust it.
+    pub(crate) fn reset_failed() {
+        RESETS.with(|r| r.set(r.get().saturating_add(1)));
+    }
+
+    /// How many resets failed on this thread inside [`quietly`], so far.
+    pub(crate) fn resets_failed() -> u32 {
+        RESETS.with(Cell::get)
+    }
+
+    /// Whether this thread replays a recording on a list of the autopsy's own
+    /// that nobody submits. The work a translation does outside the list (the
+    /// frame's passes over the descriptor heaps, uploads that wait for the
+    /// card) must not be done there: it would be done for a list that never
+    /// runs, and the frame's real lists would find it done.
+    pub(crate) fn on_scratch() -> bool {
+        SCRATCH.with(Cell::get)
+    }
+
+    /// Puts [`on_scratch`] back as it was, also on a panic.
+    struct RestoreScratch(bool);
+    impl Drop for RestoreScratch {
+        fn drop(&mut self) {
+            SCRATCH.with(|s| s.set(self.0));
+        }
+    }
+
+    /// [`quietly`] for a replay on a list that is never submitted: with
+    /// [`on_scratch`] set while `f` runs.
+    pub(crate) fn quietly_on_scratch<R>(f: impl FnOnce() -> R) -> (R, u32) {
+        let _restore = RestoreScratch(SCRATCH.with(|s| s.replace(true)));
+        quietly(f)
+    }
+
+    /// Puts the thread's earlier setting back, also on a panic.
+    struct Restore((bool, u32));
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            QUIET.with(|q| q.set(self.0));
+        }
+    }
+
+    /// Runs `f` with failed closes counted; its result and how many failed.
+    pub(crate) fn quietly<R>(f: impl FnOnce() -> R) -> (R, u32) {
+        let _restore = Restore(QUIET.with(|q| q.replace((true, 0))));
+        let result = f();
+        (result, QUIET.with(|q| q.get().1))
     }
 }
 
@@ -1493,6 +1633,22 @@ fn vram_budget_cap() -> Option<u64> {
 /// The host if it has been made (never makes it).
 pub(crate) fn host_made() -> Option<&'static Host> {
     HOST.get().and_then(|h| h.as_ref())
+}
+
+/// With the image (`VICTORY_IMAGE`): makes the twins of an imaged copy where a
+/// shader write that comes back is declared for it, on the recording thread
+/// that declares it, so the two buffers are not made by the submitting thread
+/// under the submission lock (the first run measured about 13 buffers a frame
+/// made there). The twins are filled from LIVE later, by the prelude of the
+/// first take that sees them. Does nothing for a copy that is not imaged, with
+/// the switch unset, or before the host exists.
+pub(crate) fn image_twins_ahead(shadow: &crate::shadow::Shadow) {
+    if !image::on() || !shadow.imaged() {
+        return;
+    }
+    if let Some(host) = host_made() {
+        image::twins_ahead(host, shadow);
+    }
 }
 
 pub(crate) fn host() -> Option<&'static Host> {
@@ -4246,6 +4402,9 @@ struct CardPlan {
     upload_slot: Option<upq::Slot>,
 }
 
+/// Steps [`HostList::carry_out`] took, to be put back.
+pub(crate) struct Carried(Vec<Step>);
+
 /// One piece of submission-time work, in recorded order.
 enum Step {
     /// A copy into title memory (destination, source, bytes): the title's
@@ -4975,8 +5134,33 @@ struct Sent {
     /// Published ([`split_send`]): what the thread that sends it does.
     handoff: Option<Box<Handoff>>,
     /// With `VICTORY_IMAGE=1`: what the image holds until the submission has
-    /// landed (not published: the prelude is recorded and executed already).
-    image: Option<image::Done>,
+    /// landed (not published: the prelude is recorded and executed already, or
+    /// is left by the send thread, which records it).
+    image: Option<Imaged>,
+}
+
+/// What the image holds for a flight: what its prelude and gather made, or
+/// the place the send thread leaves it in once it has recorded them.
+// A `Done` is far larger than a `Later`; boxing it would add an allocation per
+// flight, so it stays inline (as `Late::Run` does with its flight).
+#[allow(clippy::large_enum_variant)]
+enum Imaged {
+    Done(image::Done),
+    Later(image::Later),
+}
+
+impl Imaged {
+    /// Turns a `Later` in `slot` into its `Done`, or into nothing when the send
+    /// thread recorded nothing. Called only once the flight's fence is
+    /// reached: its job fills the place before it signals. A slot that is
+    /// resolved already stays as it is, so a second call changes nothing.
+    fn resolve(slot: &mut Option<Imaged>) {
+        let Some(Imaged::Later(later)) = slot else {
+            return;
+        };
+        let done = later.lock().unwrap_or_else(|e| e.into_inner()).take();
+        *slot = done.map(Imaged::Done);
+    }
 }
 
 /// Whether the descriptor slots a published submission's steps on the card
@@ -5245,8 +5429,32 @@ struct Flight {
     own: Option<card_steps::Taken>,
     texture_back_ranges: Vec<(usize, usize)>,
     /// With `VICTORY_IMAGE=1`: what the image holds until the flight lands
-    /// ([`image::land`], [`image::done`]).
-    image: Option<image::Done>,
+    /// ([`image::land`], [`image::done`]); resolved ([`Imaged::resolve`])
+    /// before either.
+    image: Option<Imaged>,
+}
+
+#[cfg(test)]
+mod imaged_tests {
+    use super::*;
+
+    /// A `Later` gives its `Done` once however often it is resolved, and a
+    /// `Later` nothing was left in gives nothing.
+    #[test]
+    fn a_later_resolved_twice_gives_its_done_once() {
+        let later: image::Later = std::sync::Arc::new(std::sync::Mutex::new(Some(image::Done::empty())));
+        let mut slot = Some(Imaged::Later(later.clone()));
+        Imaged::resolve(&mut slot);
+        assert!(matches!(slot, Some(Imaged::Done(_))));
+        Imaged::resolve(&mut slot);
+        assert!(matches!(slot, Some(Imaged::Done(_))));
+        assert!(later.lock().unwrap().is_none(), "the place was emptied once");
+        let mut empty = Some(Imaged::Later(later));
+        Imaged::resolve(&mut empty);
+        assert!(empty.is_none());
+        Imaged::resolve(&mut empty);
+        assert!(empty.is_none());
+    }
 }
 
 /// One thing in the line of what waits for the card, in order.
@@ -6184,6 +6392,27 @@ pub(crate) fn settle_for_fence() {
     settle_now(WHY_FENCE);
 }
 
+/// How often a blocking fence settle was asked for by the layer's own recording, by caller:
+/// [0] a draw whose descriptor table found no free dynamic slots in a row
+/// ([`settle_for_tables`]), [1] a bake that needs the flights landed ([`settle_for_bake`]). Both
+/// are counted by the lines as "a blocking fence wait" ([`WHY_FENCE`]) with the title's own
+/// fence waits; these tell the callers apart. Growing, read by `long_frame`.
+pub(crate) static FENCE_BY: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// [`settle_for_fence`] for a draw that has no dynamic descriptor slots to use. On the thread
+/// that records the draw.
+pub(crate) fn settle_for_tables() {
+    FENCE_BY[0].fetch_add(1, Ordering::Relaxed);
+    settle_for_fence();
+}
+
+/// [`settle_for_fence`] for a bake that reads what flights in the air may still write. On the
+/// thread that records the bake.
+pub(crate) fn settle_for_bake() {
+    FENCE_BY[1].fetch_add(1, Ordering::Relaxed);
+    settle_for_fence();
+}
+
 /// Resets the host lists of settled flights and keeps them for reuse, as
 /// a queue does for the lists it ran (`crate::list::recycle`).
 fn land() {
@@ -6991,6 +7220,7 @@ fn late_line(frames: f64) {
 
 pub(crate) mod aside;
 mod frame_log;
+mod long_frame;
 pub(crate) mod awake;
 #[cfg(test)]
 mod bus;
@@ -8020,8 +8250,9 @@ impl Host {
                     // submissions (the synchronous paths settle first, the
                     // relay's fetch runs after its flight's fence completed).
                     // This waits for the send thread only, and that thread
-                    // never takes `QUEUE_ORDER`, so holding it here cannot
-                    // deadlock.
+                    // never takes `QUEUE_ORDER` (its imaging job takes the
+                    // locks named at [`send_thread::Job::run`], none of which
+                    // is held here), so holding it here cannot deadlock.
                     send_thread::wait_idle();
                     let executing = std::time::Instant::now();
                     self.queue.ExecuteCommandLists(&[Some(list.cast()?)]);
@@ -8791,7 +9022,17 @@ impl Host {
                 // fetched and written into title memory, flights in the line's
                 // order, before any range is done with or anything is told.
                 {
-                    let mut dones: Vec<&mut image::Done> = flights.iter_mut().filter_map(|f| f.image.as_mut()).collect();
+                    // Their fences are reached: a send thread's record is in its place.
+                    for flight in flights.iter_mut() {
+                        Imaged::resolve(&mut flight.image);
+                    }
+                    let mut dones: Vec<&mut image::Done> = flights
+                        .iter_mut()
+                        .filter_map(|f| match &mut f.image {
+                            Some(Imaged::Done(done)) => Some(done),
+                            _ => None,
+                        })
+                        .collect();
                     if !dones.is_empty() {
                         stage.next("landing: copies the image holds");
                         image::land(self, &mut dones);
@@ -8830,7 +9071,8 @@ impl Host {
                     if let Some(card) = flight.card {
                         self.card_done(card);
                     }
-                    if let Some(done) = flight.image {
+                    Imaged::resolve(&mut flight.image);
+                    if let Some(Imaged::Done(done)) = flight.image {
                         image::done(done);
                     }
                     if let Some(own) = flight.own {
@@ -9322,7 +9564,7 @@ impl Host {
         // gather goes behind the compare. What it holds goes with the flight the
         // same way, before the card can reach the lists.
         if let Some(take) = h.image.take() {
-            let (done, gather) = image::record(self, take);
+            let (done, gather) = image::record(self, take, false);
             h.lists.extend(gather.map(Some));
             if let Some(done) = done {
                 let mut line = line();
@@ -9330,7 +9572,7 @@ impl Host {
                     Late::Run(f) if f.number == h.number => Some(f),
                     _ => None,
                 }) {
-                    Some(flight) => flight.image = Some(done),
+                    Some(flight) => flight.image = Some(Imaged::Done(done)),
                     None => fail(format_args!("a published submission is not in the line (VICTORY_IMAGE)")),
                 }
             }
@@ -9376,9 +9618,13 @@ impl Host {
         // (`VICTORY_SEND_THREAD=1`), which hands over its job before that
         // lock is let go: its lists go on the queue first, so the fence
         // values complete in the order they were given. That thread takes
-        // none of the host's locks, so waiting for it here cannot close a
-        // circle. (Without the switch nothing is outstanding and this
-        // returns at once.)
+        // none of the queue-order, submission or line locks. A job that images
+        // also takes the image's lists and pools, the landing's gather plan,
+        // the host's buffer pools and spares and the residency barrier
+        // ([`send_thread::Job::run`]); no caller of `wait_idle` holds any of
+        // them (this one holds none), which is what keeps the wait from
+        // closing a circle. (Without the switch nothing is outstanding and
+        // this returns at once.)
         send_thread::wait_idle();
         // SAFETY: closed lists; the fence is ours, and its value was given
         // under the submission lock, in the order of this thread's sends.
@@ -9889,9 +10135,14 @@ impl Host {
         // that is not imaged) the last capture on the copy queue must have read
         // title memory, or it could read what the step writes. One or two such
         // steps a frame; a copy the card takes waits too, not worth telling apart.
-        if image::on() && writes_title_memory(runs) {
+        let title_writes = image::on() && writes_title_memory(runs);
+        if title_writes {
             image::wait_issued();
         }
+        // A submission whose steps store nothing into title memory plans beside
+        // them: the plan is the same one (`image::plan_begin`), and the helpers
+        // walk while this thread runs the steps. One that does plans in place below.
+        let planning = if image::on() && !title_writes { image::plan_begin(&batch.spans) } else { None };
         next("submit: refreshes ahead of writes");
         if refresh_front() {
             batch.refresh_front(runs, &parts);
@@ -9919,7 +10170,11 @@ impl Host {
         // submission reads, as runs (the pages are stamped as taken; the capture
         // follows below, once the declared ranges are known). Inside the
         // submission's asking, as the refreshes above were.
-        let image_plan = if image::on() { image::plan(&batch.spans) } else { Vec::new() };
+        let image_plan = match planning {
+            Some(planning) => image::plan_join(planning),
+            None if image::on() => image::plan(&batch.spans),
+            None => Vec::new(),
+        };
         // What by-address memory stored into its arenas and directory at
         // this submission's steps, after the refresh in front of them, goes
         // into the CPU side now, before the sends take it from there
@@ -10041,16 +10296,23 @@ impl Host {
             lists.push(Some(check));
         }
         // With the image: published, the sender records the prelude and the
-        // gather ([`Host::send_published`]); else here: the prelude is
-        // executed now, ahead of the lists, and the gather goes behind the
-        // compare.
+        // gather ([`Host::send_published`]); sent late to the send thread, that
+        // thread does ([`send_thread::Job::run`]) and leaves what it holds in
+        // the flight's `Later`; else here: the prelude is executed now, ahead
+        // of the lists, and the gather goes behind the compare.
+        let mut image_for_job = None;
         let (image_take, image_done) = if publish {
             (image_take, None)
+        } else if late && send_thread::on() {
+            let later = image::Later::default();
+            let held = image_take.is_some().then(|| Imaged::Later(later.clone()));
+            image_for_job = image_take.map(|take| (take, later));
+            (None, held)
         } else {
-            match image_take.map(|take| image::record(self, take)) {
+            match image_take.map(|take| image::record(self, take, false)) {
                 Some((done, gather)) => {
                     lists.extend(gather.map(Some));
-                    (None, done)
+                    (None, done.map(Imaged::Done))
                 }
                 None => (None, None),
             }
@@ -10108,6 +10370,12 @@ impl Host {
         split.part(15);
         let prepared = std::time::Instant::now();
         next("submit: sending");
+        // Lists pushed behind the title's that the image's gather must come before
+        // (the timeline's closing stamps): `Job::run` puts the gather ahead of them.
+        #[cfg(feature = "diagnostics")]
+        let mut trailing = 0usize;
+        #[cfg(not(feature = "diagnostics"))]
+        let trailing = 0usize;
         // When it runs on the card, for the timeline.
         #[cfg(feature = "diagnostics")]
         let stamp = stamps::take();
@@ -10115,6 +10383,7 @@ impl Host {
         if let Some((ahead, behind)) = stamp.and_then(stamps::lists) {
             lists.insert(0, Some(ahead));
             lists.push(Some(behind));
+            trailing += 1;
             firsts.iter_mut().for_each(|first| *first += 1);
         }
         #[cfg(feature = "diagnostics")]
@@ -10125,6 +10394,7 @@ impl Host {
             if let Some([front, behind]) = self.span_lists(*submitted) {
                 lists.insert(0, Some(front));
                 lists.push(Some(behind));
+                trailing += 1;
                 firsts.iter_mut().for_each(|first| *first += 1);
             }
             let cuts: Vec<usize> = parts.iter().filter_map(|&n| firsts.get(n).copied()).collect();
@@ -10154,6 +10424,10 @@ impl Host {
                 waits.push(wait);
             }
             let job = send_thread::Job::new(lists, cuts, fence, card.as_ref().map_or(0, |c| c.sent_as)).waiting(waits);
+            let job = match image_for_job {
+                Some((take, later)) => job.imaging(take, later, trailing),
+                None => job,
+            };
             #[cfg(feature = "diagnostics")]
             let job = job.timed(sending, stamp, two_queues::title_kind() == Some(two_queues::COMPUTE));
             let signalled = if send_thread::on() {
@@ -10307,7 +10581,11 @@ impl Host {
         }
         // With the image: the pairs its gather found go into title memory
         // before the ranges are done with ([`hand_back`]) and the title is told.
-        let mut image_done = image_done;
+        // (Waited for: nothing was left to a send thread, so this is a `Done`.)
+        let mut image_done = match image_done {
+            Some(Imaged::Done(done)) => Some(done),
+            _ => None,
+        };
         if let Some(done) = image_done.as_mut() {
             image::land(self, &mut [done]);
         }
@@ -10768,41 +11046,93 @@ impl HostList {
         }
     }
 
+    /// Closes the list; a close that fails ends the run ([`fail`]), or, inside
+    /// [`quiet::quietly`], is only counted.
     pub(crate) fn close(&self) {
+        if let Err(e) = self.close_result() {
+            if quiet::active() {
+                quiet::failed();
+                return;
+            }
+            fail(format_args!("{}", close_failure_message(&e)));
+        }
+    }
+
+    /// [`HostList::close`] that says whether the driver accepted the list.
+    pub(crate) fn close_result(&self) -> windows::core::Result<()> {
+        self.close_steps(CLOSE_STEPS)
+    }
+
+    /// The first `upto` of the [`CLOSE_STEPS`] a close records, in the order
+    /// a close does them, then the driver's `Close`. The close autopsy
+    /// (`crate::list::autopsy`) uses it to tell which step of a close
+    /// recorded what the driver refused; [`HostList::close_result`] is all of
+    /// them, so the order is written once.
+    pub(crate) fn close_steps(&self, upto: usize) -> windows::core::Result<()> {
+        self.close_with(upto, usize::MAX)
+    }
+
+    /// [`HostList::close_steps`] with step `leave` not done (`usize::MAX`:
+    /// none): the autopsy goes on with a list whose close step it found to
+    /// be the one the driver refused.
+    pub(crate) fn close_with(&self, upto: usize, leave: usize) -> windows::core::Result<()> {
         let _closing = crate::timeline::span("closing a host list");
+        // Whether step `n` is done: ten compares of small numbers in a close
+        // that records into a command list.
+        let step = |n: usize| upto > n && leave != n;
         self.left_open[0].store(0, Ordering::Release);
-        self.flush_indirect();
-        // The run of draws open here ends with the title's last draw (and
-        // the executions held back, just recorded), not with what we record
-        // below to close the list.
-        if program_stamps::on() {
+        // Step 0. The run of draws open here ends with the title's last draw
+        // (and the executions held back, just recorded), not with what we
+        // record below to close the list.
+        if step(0) {
+            self.flush_indirect();
+        }
+        if step(1) && program_stamps::on() {
             program_stamps::end_run(self);
         }
-        self.leave_mesh();
-        self.twins_to_depth(false);
-        self.textures_back();
-        let scratch = self.indirect_args.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some((scratch, _)) = scratch {
-            if close_lean() >= 2 {
-                self.deferred().indirect_readable = 0;
-            } else {
-                self.indirect_common(&scratch);
+        if step(2) {
+            self.leave_mesh();
+        }
+        if step(3) {
+            self.twins_to_depth(false);
+        }
+        if step(4) {
+            self.textures_back();
+        }
+        if step(5) {
+            let scratch = self.indirect_args.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some((scratch, _)) = scratch {
+                if close_lean() >= 2 {
+                    self.deferred().indirect_readable = 0;
+                } else {
+                    self.indirect_common(&scratch);
+                }
             }
         }
-        self.batches_common();
-        self.between_common();
-        self.card_budget_out();
-        if !coming_at_submit() {
+        if step(6) {
+            self.batches_common();
+        }
+        if step(7) {
+            self.between_common();
+        }
+        if step(8) {
+            self.card_budget_out();
+        }
+        if step(9) && !coming_at_submit() {
             self.take_coming();
         }
-        crate::cardmeter::end(&self.list, crate::cardmeter::Span::from_raw(self.pipeline_meter.swap(u32::MAX, Ordering::Relaxed)));
-        crate::cardmeter::end_named(
-            &self.list,
-            crate::cardmeter::Span::from_raw(self.meter.swap(u32::MAX, Ordering::Relaxed)),
-            &self.pipelines.lock().unwrap_or_else(|e| e.into_inner()),
-        );
+        if step(10) {
+            crate::cardmeter::end(&self.list, crate::cardmeter::Span::from_raw(self.pipeline_meter.swap(u32::MAX, Ordering::Relaxed)));
+            crate::cardmeter::end_named(
+                &self.list,
+                crate::cardmeter::Span::from_raw(self.meter.swap(u32::MAX, Ordering::Relaxed)),
+                &self.pipelines.lock().unwrap_or_else(|e| e.into_inner()),
+            );
+        }
         #[cfg(feature = "diagnostics")]
-        if let Some((heap, back)) = self.stamps() {
+        if step(11)
+            && let Some((heap, back)) = self.stamps()
+        {
             let count = (self.notes.lock().unwrap_or_else(|e| e.into_inner()).len() as u32).min(STAMPS - 1);
             // SAFETY: an open list, our heap and read-back buffer.
             unsafe {
@@ -10811,11 +11141,21 @@ impl HostList {
             }
         }
         // SAFETY: our list.
-        if let Err(e) = unsafe { self.list.Close() } {
-            fail(format_args!(
-                "a host command list did not close ({e}): a command recorded into it was invalid"
-            ));
-        }
+        unsafe { self.list.Close() }
+    }
+
+    /// The name of [`HostList::close_steps`] step `step` (0 based), for the
+    /// autopsy's report.
+    pub(crate) fn close_step_name(step: usize) -> &'static str {
+        CLOSE_STEP_NAMES.get(step).copied().unwrap_or("the driver's Close")
+    }
+
+    /// The state the list tracks for a title texture's host copy as it
+    /// stands (none: the list has not used the texture), for the autopsy's
+    /// report.
+    pub(crate) fn tracked_state(&self, copy: &std::sync::Arc<crate::resource::HostTexture>) -> Option<u32> {
+        let states = self.states.lock().unwrap_or_else(|e| e.into_inner());
+        states.get(&(std::sync::Arc::as_ptr(copy) as usize)).map(|entry| entry.1)
     }
 
     /// `work` finds, on a thread of ours, refreshes that belong at this
@@ -10825,6 +11165,35 @@ impl HostList {
         let at = self.deferred().copies.len();
         let coming = aside::begin(work);
         *self.coming.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, coming));
+    }
+
+    /// The host work and buffer refreshes the list's steps hold, taken out of
+    /// them, for the close autopsy: it translates a list that failed to close
+    /// again after a [`HostList::reset`], which drops every step, and some of
+    /// what those steps do is not recorded by any call of the title (the
+    /// slot flips and refreshes of the frame's passes over the descriptor
+    /// heaps, which run once a frame and are not made again). The refreshes
+    /// that were still to come are among the steps already: the close took
+    /// them ([`HostList::take_coming`]). Put back with
+    /// [`HostList::carry_in`].
+    pub(crate) fn carry_out(&self) -> Carried {
+        let mut deferred = self.deferred();
+        let (kept, rest): (Vec<Step>, Vec<Step>) =
+            std::mem::take(&mut deferred.copies).into_iter().partition(|s| matches!(s, Step::Host(..) | Step::Refresh(..)));
+        deferred.copies = rest;
+        Carried(kept)
+    }
+
+    /// Puts what [`HostList::carry_out`] took among the steps again, ahead of
+    /// those the list recorded since. The calls translated again record their
+    /// own host work and refreshes a second time; that is harmless, because a
+    /// list's host work is run at every submission of it and a refresh only
+    /// brings a range up to date.
+    pub(crate) fn carry_in(&self, carried: Carried) {
+        let mut deferred = self.deferred();
+        deferred.copies.splice(0..0, carried.0);
+        // The places noted for joining refreshes moved with the steps.
+        deferred.open.clear();
     }
 
     /// The refreshes that were still to come are put among the steps: at the
@@ -11084,6 +11453,13 @@ impl HostList {
             // SAFETY: the list is not executing; a fresh allocator is new
             // and empty.
             if !fresh && let Err(e) = unsafe { allocator.Reset() } {
+                // On a list of the close autopsy's: counted, and the autopsy
+                // gives up on the list ([`quiet`]); the run then ends with the
+                // text of the close that failed.
+                if quiet::active() {
+                    quiet::reset_failed();
+                    return;
+                }
                 fail(format_args!("{}", reset_error("allocator", &e)));
             }
             // A reset refused for want of memory is asked again once the spares are
@@ -11094,6 +11470,10 @@ impl HostList {
                 free_all_spares,
             );
             match reset {
+                Err(_) if quiet::active() => {
+                    quiet::reset_failed();
+                    return;
+                }
                 Err(e) => fail(format_args!("{}", reset_error("list", &e))),
                 Ok(()) if freed != 0 => {
                     short::COUNTS[5].fetch_add(1, Ordering::Relaxed);
@@ -12051,6 +12431,7 @@ impl HostList {
         address: usize,
         len: usize,
     ) {
+        image_twins_ahead(shadow);
         // (Where the copy's refreshes stop being joined too:
         // [`Deferred::gpu_write`].)
         self.deferred().gpu_write(shadow, address, len, declare_once());
@@ -14731,6 +15112,7 @@ impl Host {
                 buffer
             }
             Err(e) => {
+                crate::residency::allocation_error(&e);
                 tracing::warn!(error = %e, size, "no read-back buffer");
                 None
             }
@@ -15249,6 +15631,8 @@ fn frame_times_line(intervals: &mut Vec<f32>) {
 
 struct Meter {
     frame_log: Option<frame_log::FrameLog>,
+    /// The line for a frame much longer than its neighbours ([`long_frame`]).
+    long: long_frame::LongFrames,
     since: std::time::Instant,
     frames: u32,
     #[cfg(feature = "diagnostics")]
@@ -15341,6 +15725,7 @@ impl Meter {
         let drawn = crate::draw::drawn();
         Meter {
             frame_log: frame_log::FrameLog::open(now, drawn),
+            long: long_frame::LongFrames::new(),
             since: now,
             frames: 0,
             #[cfg(feature = "diagnostics")]
@@ -15428,6 +15813,13 @@ impl Meter {
         }
         self.intervals.push(elapsed_frame.as_secs_f32() * 1000.0);
         crate::hot::presented(elapsed_frame.as_secs_f32() * 1000.0);
+        // The counters of the frame that ended, before the frame-rate line below empties any.
+        if interval.is_some() {
+            // (the pacing's share for the coming frame first: the long-frame line says what its
+            // passes did in this one)
+            crate::stream_pace::present(elapsed_frame.as_secs_f64() * 1000.0);
+            self.long.present(elapsed_frame.as_secs_f64() * 1000.0);
+        }
         self.last = now;
         let elapsed = self.since.elapsed();
         if elapsed < std::time::Duration::from_secs(1) {
@@ -15463,6 +15855,7 @@ impl Meter {
         // repainted every frame (`crate::loading`).
         crate::loading::sample(elapsed.as_secs_f64());
         let draws = (drawn - self.drawn) as f64 / frames;
+        crate::METER_DRAWS.store(draws.round() as u32, Ordering::Relaxed);
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
         // The counters this line empties go back to 0 from here: the stage times, which took
         // theirs at this present just before, count from 0 at the next.
@@ -15493,9 +15886,11 @@ impl Meter {
         crate::shadow::exact_line(frames);
         crate::descriptor::sync_line(frames);
         crate::descriptor::host::log_dynamic(frames);
+        crate::stream_pace::line(frames);
         crate::device::log_pieces();
         late_line(frames);
         crate::queue::behind_line(frames);
+        crate::frame_bound::line(frames);
         crate::streamline::line(frames);
         crate::resource::slot_evict_line();
         card_clock_line(frames, ms);
@@ -15508,6 +15903,8 @@ impl Meter {
         spans::line(frames);
         crate::shadow::back_line(frames);
         submit_split_line(frames);
+        // The lines above put the counters the long-frame line reads back to 0.
+        self.long.emptied();
         fresh_open_line(frames);
         crate::mesh_rest::line(frames);
         crate::heap_marks::line(frames);
@@ -15834,11 +16231,14 @@ impl Meter {
             if crate::resource::slot_evict_on() {
                 let e = crate::resource::SLOT_EVICT.each_ref().map(|a| a.load(Ordering::Relaxed));
                 let s = crate::resource::SLOT_STATE.each_ref().map(|a| a.load(Ordering::Relaxed));
+                let kinds = crate::resource::KINDS.each_ref().map(|a| a.load(Ordering::Relaxed));
                 tracing::info!(
                     "textures let go with their slots under pressure (VICTORY_SLOT_EVICT), since the start: {} textures ({} MB), \
                      {} slots put back to waiting, {} made again ({} of them within 2 s, away {:.1} s on average), {} given up \
                      as a draw used them meanwhile; the last look: {}, of {} idle-looking textures {} kept as a table showed \
-                     them lately and {} not to be taken (a slot shaders pick by index shows them)",
+                     them lately and {} not to be taken (a slot shaders pick by index shows them); {} of the idle-looking ones are shown \
+                     by no slot of a shader-visible heap ({} of them held by another reference, which no sweep or eviction \
+                     takes); the sweep itself let go {} host copies ({} MB) since the start",
                     e[0],
                     e[1] >> 20,
                     e[2],
@@ -15849,7 +16249,12 @@ impl Meter {
                     if s[0] != 0 { "evicting" } else { "not evicting" },
                     s[3],
                     s[1],
-                    s[2]
+                    s[2],
+                    s[4],
+                    s[5],
+                    // (what the sweeps let go as idle, less what slot eviction did)
+                    kinds[2].saturating_sub(e[0]),
+                    kinds[3].saturating_sub(e[1]) >> 20
                 );
             }
             {
@@ -16801,7 +17206,7 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             if let Some((buffer, footprint)) = capture {
                 if slot.is_some() {
-                    crate::capture::save_after(frame, buffer, footprint, flown);
+                    crate::capture::save_after(frame, buffer, footprint, flown, capture_pq);
                 } else {
                     crate::capture::save_read_back(frame, &buffer, &footprint, capture_pq);
                 }
@@ -16855,6 +17260,7 @@ impl Host {
             // (0x887A002B). Streamline's frame generation proxy hid this by
             // presenting on its own queue; DLSS alone or no DLSS did not.
             send_thread::wait_idle();
+            crate::frame_bound::send_idle();
             let called = crate::streamline::present_called(&presenting);
             let shown = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
             let mut retry = None;
@@ -17922,6 +18328,9 @@ impl Host {
         match made {
             Ok(()) => Some((buffer?, data.cast())),
             Err(e) => {
+                // A refusal for want of memory opens the shared 500 ms pause: texture uploads, the
+                // draw-time texture readying and compile admission all wait (see `allocation_error`).
+                crate::residency::allocation_error(&e);
                 tracing::warn!(error = %e, size, "no buffer in card memory the CPU maps");
                 None
             }
@@ -18000,6 +18409,7 @@ impl Host {
         match made {
             Ok(()) => buffer,
             Err(e) => {
+                crate::residency::allocation_error(&e);
                 tracing::warn!(error = %e, size, "no unordered-access buffer");
                 None
             }
@@ -18482,6 +18892,21 @@ mod trail {
 #[cfg(test)]
 mod spare {
     use super::{Spare, make_or_free_and_retry};
+
+    /// A list close refused for want of memory says so; any other refusal
+    /// keeps the old text. The figures come from `out_of_memory_figures`.
+    #[test]
+    fn a_close_refused_for_memory_is_not_called_an_invalid_command() {
+        use windows::Win32::Foundation::{E_INVALIDARG, E_OUTOFMEMORY};
+        use windows::core::Error;
+        let oom = super::close_failure_text(&Error::from(E_OUTOFMEMORY));
+        assert!(oom.starts_with("a host command list did not close: the driver ran out of memory ("), "{oom}");
+        assert!(!oom.contains("was invalid"), "{oom}");
+        // Another error keeps the old wording.
+        let other = super::close_failure_text(&Error::from(E_INVALIDARG));
+        assert!(other.contains("a command recorded into it was invalid"), "{other}");
+        assert!(!other.contains("ran out of memory"), "{other}");
+    }
 
     /// Refused for want of memory, a buffer is asked again once memory was
     /// given back; not when none was, nor after another refusal (#944).

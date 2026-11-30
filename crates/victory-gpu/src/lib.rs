@@ -16,6 +16,8 @@
 //! `present` (swap chain).
 
 #[cfg(windows)]
+pub mod frame_bound;
+#[cfg(windows)]
 mod ahead;
 #[cfg(windows)]
 mod alias_rt;
@@ -159,6 +161,8 @@ pub mod start_notice;
 pub mod streamline;
 #[cfg(windows)]
 pub mod upscale_fallback;
+#[cfg(windows)]
+mod stream_pace;
 mod switch;
 mod heap;
 mod hot;
@@ -247,6 +251,16 @@ pub fn world_since() -> Option<std::time::Instant> {
 
 static WORLD_SINCE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
+/// The draws a frame the meter last counted (over its last window, about a second), rounded;
+/// 0 until the first line. Off Windows nothing presents, so it stays 0.
+pub(crate) static METER_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The draws a frame of the last second, as the `draws/frame` of the frame-rate line; 0 before
+/// the first one. The input module's `VICTORY_AUTOPILOT` tells a screen from the world by it.
+pub fn last_second_draws() -> u32 {
+    METER_DRAWS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// At a present: the draws run on the host so far.
 #[cfg(windows)]
 pub(crate) fn world_frame(drawn: u64) {
@@ -266,7 +280,7 @@ fn world_reached(before: u64, drawn: u64) -> bool {
 #[cfg(windows)]
 pub use inplace::{title_memory_freeing, title_memory_section, title_memory_section_gone, title_memory_view};
 #[cfg(windows)]
-pub use memory::{packed_structure_len, read_title_memory, structure_copied, structure_extent, structure_extent_at, structure_extent_from, structure_size_early, structure_sizes_early, structure_sizes_held, structures_walked};
+pub use memory::{packed_structure_len, read_title_memory, structure_copied, structure_extent, structure_extent_at, structure_extent_from, structure_size_early, structure_sizes_early, structure_sizes_held, structures_walked, title_ranges_late, title_ranges_ready, title_ranges_retake};
 #[cfg(windows)]
 pub use host::call_stamps::{
     CALL_STAMP_ASSISTED, CALL_STAMP_HW_BOTTOM, CALL_STAMP_MIXED, CALL_STAMP_WHOLE, CALL_STAMP_HW_TOP, CALL_STAMP_KINDS, CALL_STAMP_TRACE, CallStamp, CallStampKey, CallStampSums, call_stamp_begin,

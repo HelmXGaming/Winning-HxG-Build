@@ -209,7 +209,7 @@ fn grouped(n: u64) -> String {
 }
 
 /// Seconds as `m:ss`, or `h:mm:ss` from an hour on (at most `99:59:59`).
-fn clock(seconds: f64) -> String {
+pub(crate) fn clock(seconds: f64) -> String {
     // (NaN and below zero are 0:00; past 99 hours the clock stops.)
     let s = if seconds.is_finite() { seconds.clamp(0.0, 359_999.0) as u64 } else { 0 };
     let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
@@ -1279,7 +1279,55 @@ fn pipelines(every: bool, computes: &HashSet<String>) -> Result<Ended> {
         d
     });
     let which = asked.as_ref().map_or(warm::Which::Every, warm::Which::Keys);
-    let made = warm::run(None, None, false, which, None)?;
+    // The few pipelines that take a minute or more in the driver are made here, into the library,
+    // from the first second: given to a child they were compiled again by the library step after
+    // every child was done, and the start waited for that.
+    // The recorded times come from ray tracing runs: with no ray tracing switch set none of them is
+    // large, and the pipelines go to the children as before.
+    let (giants, giant_keys) = if ray_tracing_switches().is_empty() { (Vec::new(), HashSet::new()) } else { warm::giants(computes)? };
+    if !giants.is_empty() {
+        println!(
+            "{} large pipelines (each took a minute or more before): made here first, into the pipeline library, beside the others",
+            grouped(giants.len() as u64)
+        );
+    }
+    let large = warm::Giants::new(giants.len());
+    let made = std::thread::scope(|s| {
+        let maker = (!giants.is_empty()).then(|| s.spawn(|| warm::make_giants(&giants, &large)));
+        let made = warm::run(None, None, false, which, None, &giant_keys);
+        if let Some(maker) = maker {
+            // the children are done: what is left of the giants is waited for, said as it is
+            let over = |large: &warm::Giants| large.made.load(Ordering::Relaxed) >= large.total;
+            let joined = if over(&large) {
+                maker.join()
+            } else {
+                ticker(
+                    || {
+                        let left = large.total.saturating_sub(large.made.load(Ordering::Relaxed));
+                        large_line(left, large.total, large.began.elapsed().as_secs_f64(), stopped())
+                    },
+                    || maker.join(),
+                )
+            };
+            match joined {
+                Ok(Ok(())) => {}
+                // the library step makes what was not stored here
+                Ok(Err(e)) => println!("Large pipelines: {e:#}"),
+                Err(_) => println!("Large pipelines: the thread that made them ended early"),
+            }
+        }
+        made
+    });
+    let made = made?;
+    // what the giants took, for the next precompile's choice of giants (the children are gone:
+    // the notes have one writer again)
+    let times = large.times();
+    if !times.is_empty() {
+        let keys = victory_hle::known_pipelines::keys(&dir);
+        if let Err(e) = warm::note_times(&dir, &keys, &times) {
+            println!("(Could not note the large pipelines' times: {e}.)");
+        }
+    }
     println!(
         "Pipelines: {} made, {} made before, {} have no host pipeline, {} {}, {}.",
         grouped(made.made as u64),
@@ -1310,6 +1358,21 @@ fn pipelines(every: bool, computes: &HashSet<String>) -> Result<Ended> {
         );
     }
     Ok(if stopped() { Ended::Stopped } else { Ended::Whole })
+}
+
+/// The status line while the large pipelines ([`warm::GIANT_MS`]'s) are the only work left:
+/// `Large    1 of 4 left, the driver is compiling it: 1:52 so far`. They have no steps to count, so
+/// the line says what is waited for and for how long, not a rate. After a stop (`stopping`) it says
+/// that the compile running is finished first, as the driver cannot cut one short.
+fn large_line(left: usize, total: usize, seconds: f64, stopping: bool) -> String {
+    let mut out = match left {
+        0 => format!("Large    all {total} made: {} in all", clock(seconds)),
+        _ if stopping => format!("Large    stopping: the driver is finishing the compile it is on: {} so far", clock(seconds)),
+        1 => format!("Large    1 of {total} left, the driver is compiling it: {} so far", clock(seconds)),
+        _ => format!("Large    {left} of {total} left, the driver is compiling them: {} so far", clock(seconds)),
+    };
+    out.truncate(WIDTH);
+    out
 }
 
 /// What a precompile is, said before it begins.
@@ -1364,6 +1427,34 @@ fn mark_of(program: &[u8], values: &[(&str, Option<String>)]) -> String {
     hasher.finalize().to_hex().as_str()[..16].to_owned()
 }
 
+/// The ray tracing switches, with their values, when at least one is set; none otherwise, so that a
+/// PC without ray tracing keeps the mark it had. They decide the host's ray query word, which every
+/// translation's key holds (`lower::host_settings`), but they are not switches of the translator:
+/// it learns the word from the device, and the offer opens none. Without them a precompile made
+/// with ray tracing off was marked done for a start with it on.
+#[cfg(windows)]
+fn ray_tracing_switches() -> Vec<(&'static str, Option<String>)> {
+    ray_tracing_pairs(|name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()))
+}
+
+/// [`ray_tracing_switches`] with the environment given as `read`.
+#[cfg(windows)]
+fn ray_tracing_pairs(read: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, Option<String>)> {
+    let values: Vec<(&'static str, Option<String>)> = [
+        "VICTORY_RT_HW",
+        "VICTORY_RT_NATIVE",
+        "VICTORY_RT_HW_MASK",
+        "VICTORY_RT_HW_PLACES",
+        "VICTORY_RT_HW_OWN_DONE",
+        "VICTORY_RT_HW_FLOOR_TRACE",
+        "VICTORY_RT_HW_FLOOR_MISS",
+    ]
+    .into_iter()
+    .map(|name| (name, read(name)))
+    .collect();
+    if values.iter().any(|(_, value)| value.is_some()) { values } else { Vec::new() }
+}
+
 /// [`mark_of`] for this program's translator and the environment as it is
 /// now (after `play::settle`). Not warm's fingerprint: that one holds the
 /// whole list of static samplers, which grows as runs meet new ones, and
@@ -1379,9 +1470,10 @@ fn mark_of(program: &[u8], values: &[(&str, Option<String>)]) -> String {
 fn mark() -> Option<String> {
     let bytes = victory_shader::emit::translation_fingerprint();
     // every switch of the translator, with the value a start would have
-    let values: Vec<(&str, Option<String>)> = victory_shader::emit::switches()
+    let mut values: Vec<(&str, Option<String>)> = victory_shader::emit::switches()
         .map(|name| (name, std::env::var_os(name).map(|v| v.to_string_lossy().into_owned())))
         .collect();
+    values.extend(ray_tracing_switches());
     Some(mark_of(&bytes, &values))
 }
 
@@ -1578,6 +1670,88 @@ mod tests {
         );
         // a value cannot slide into the next name
         assert_ne!(mark_of(b"", &[("A", Some("B".to_owned())), ("C", None)]), mark_of(b"", &[("A", None), ("BC", None)]));
+    }
+
+    /// The ray tracing switches are in the mark only when one is set, so that a PC without them
+    /// keeps its mark, and each mode gives a mark of its own.
+    #[cfg(windows)]
+    #[test]
+    fn the_mark_holds_the_ray_tracing_switches_only_when_set() {
+        let base = [("VICTORY_X", None)];
+        let with = |hw: Option<&str>| {
+            let mut values = base.to_vec();
+            values.extend(ray_tracing_pairs(|name| if name == "VICTORY_RT_HW" { hw.map(str::to_owned) } else { None }));
+            mark_of(b"p", &values)
+        };
+        // none set: no pair is appended, the mark is the one without them
+        assert!(ray_tracing_pairs(|_| None).is_empty());
+        assert_eq!(with(None), mark_of(b"p", &base));
+        // one set: the mark changes, and with the mode
+        let check = with(Some("check-native"));
+        let card = with(Some("native-card"));
+        assert_ne!(check, with(None));
+        assert_ne!(card, with(None));
+        assert_ne!(check, card);
+        // the native switch alone counts too
+        let native = ray_tracing_pairs(|name| if name == "VICTORY_RT_NATIVE" { Some("1".to_owned()) } else { None });
+        assert_eq!(native.len(), 7);
+        // the places switch changes the host ray-query word, so it is in the mark
+        let places = |value: Option<&str>| {
+            let mut values = base.to_vec();
+            values.extend(ray_tracing_pairs(|name| match name {
+                "VICTORY_RT_NATIVE" => Some("1".to_owned()),
+                "VICTORY_RT_HW_PLACES" => value.map(str::to_owned),
+                _ => None,
+            }));
+            mark_of(b"p", &values)
+        };
+        assert_ne!(places(None), places(Some("0")));
+        assert_ne!(places(None), places(Some("1")));
+        // each floor switch changes the host ray-query word too, so each is in the mark, apart
+        let floor = |name: &str, value: Option<&str>| {
+            let mut values = base.to_vec();
+            values.extend(ray_tracing_pairs(|n| match n {
+                "VICTORY_RT_NATIVE" => Some("1".to_owned()),
+                n if n == name => value.map(str::to_owned),
+                _ => None,
+            }));
+            mark_of(b"p", &values)
+        };
+        let floors = ["VICTORY_RT_HW_OWN_DONE", "VICTORY_RT_HW_FLOOR_TRACE", "VICTORY_RT_HW_FLOOR_MISS"];
+        for name in floors {
+            assert_ne!(floor(name, None), floor(name, Some("1")), "{name}");
+        }
+        assert_ne!(floor(floors[0], Some("1")), floor(floors[1], Some("1")));
+        assert_ne!(floor(floors[1], Some("1")), floor(floors[2], Some("1")));
+        // the mask is on only with "1" and its pair is the raw value: unset, "0" and "1" are three marks
+        let mask = |value: Option<&str>| {
+            let mut values = base.to_vec();
+            values.extend(ray_tracing_pairs(|name| match name {
+                "VICTORY_RT_NATIVE" => Some("1".to_owned()),
+                "VICTORY_RT_HW_MASK" => value.map(str::to_owned),
+                _ => None,
+            }));
+            mark_of(b"p", &values)
+        };
+        assert_ne!(mask(None), mask(Some("1")));
+        assert_ne!(mask(None), mask(Some("0")));
+    }
+
+    /// The line says what is waited for: one, or several, and how long.
+    #[test]
+    fn the_large_line_says_what_it_waits_for() {
+        let one = large_line(1, 4, 112.0, false);
+        assert_eq!(one, "Large    1 of 4 left, the driver is compiling it: 1:52 so far");
+        let two = large_line(2, 4, 40.0, false);
+        assert_eq!(two, "Large    2 of 4 left, the driver is compiling them: 0:40 so far");
+        assert!(large_line(0, 4, 161.0, false).starts_with("Large    all 4 made"));
+        // after a stop the compile running is said to be finished first
+        let stopping = large_line(1, 4, 40.0, true);
+        assert_eq!(stopping, "Large    stopping: the driver is finishing the compile it is on: 0:40 so far");
+        assert!(large_line(0, 4, 161.0, true).starts_with("Large    all 4 made"));
+        for text in [one, two, stopping, large_line(0, 4, 161.0, false), large_line(12, 14, 359_999.0, true)] {
+            assert!(text.len() <= WIDTH, "{text}");
+        }
     }
 
     /// Offered once for a mark: not after a whole precompile, not after a "no".

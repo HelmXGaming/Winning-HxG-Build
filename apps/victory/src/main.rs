@@ -670,6 +670,8 @@ fn main() -> Result<()> {
             victory_core::logging::init("info");
             // F1's MFG UNLOCKER: the mod, before the layer makes its device or loads Streamline.
             play::load_mfg();
+            // What sits beside the exe under a Windows DLL name: said, not blocked.
+            play::report_dlls_beside();
             // Other mods, each in its own place: after MFG's slot, before the title runs.
             play::load_mods();
             discord::start();
@@ -778,7 +780,7 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         Command::Warm { jobs, limit, again, used, these } => {
             let which = if used { warm::Which::Used } else { warm::Which::Every };
-            warm::run(jobs, limit, again, which, these).map(drop)
+            warm::run(jobs, limit, again, which, these, &std::collections::HashSet::new()).map(drop)
         }
         #[cfg(windows)]
         Command::Preload { .. } => unreachable!("handled above"),
@@ -846,6 +848,7 @@ fn main() -> Result<()> {
             }
             // The mods folder is every path's, not only play's: a script that runs the
             // title directly loads the same DLLs.
+            play::report_dlls_beside();
             play::load_mods();
             #[cfg(windows)]
             discord::start();

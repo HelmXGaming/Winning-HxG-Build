@@ -18,6 +18,18 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 /// dstorage's own `FILE_BYTES`, which its 5 s summary swaps.)
 pub static DSTORAGE_READ_BYTES: AtomicU64 = AtomicU64::new(0);
 
+/// DirectStorage requests the workers have finished, the destination bytes of those that
+/// succeeded, and the nanoseconds the workers spent on them, since the start. Growing counters,
+/// never put back to 0: the long-frame line (`host::long_frame`) takes the difference between two
+/// presents. Written by victory-hle's dstorage module, one `fetch_add` each per finished request.
+pub static DSTORAGE_DONE: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// The notices that a request's bytes are in the title's memory, and the nanoseconds the
+/// workers spent in them, since the start. Growing counters like [`DSTORAGE_DONE`]; written by
+/// victory-hle's dstorage module around the call that makes the write watch and the texture
+/// slots under those bytes due again.
+pub static DSTORAGE_NOTICED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
 /// DirectStorage reads submitted and not yet started, over all queues.
 /// Stored by dstorage.rs under its scheduler lock whenever that number
 /// changes.

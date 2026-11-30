@@ -718,6 +718,7 @@ impl Work for Job {
 
     fn go(self, forced: bool) {
         let began = Instant::now();
+        JOB_BEGAN.store(job_clock(began), Relaxed);
         let operation = match self {
             Job::Run(..) => "the line: a submission",
             Job::Joined(..) => "the line: submissions joined",
@@ -791,6 +792,8 @@ impl Work for Job {
         // (The mark was this submission's alone.)
         crate::heap_marks::set_mark(0);
         let elapsed_us = began.elapsed().as_micros() as u64;
+        // (Idle before the whole job is added, so a reading never counts it twice.)
+        JOB_BEGAN.store(0, Relaxed);
         STATS[BUSY].fetch_add(elapsed_us, Relaxed);
         if elapsed_us >= 10_000 && crate::host::submission_timing() {
             tracing::info!(operation, elapsed_us, queued = QUEUED.load(Relaxed), forced, "slow submission worker job");
@@ -799,6 +802,18 @@ impl Work for Job {
 }
 
 static LANE: Lane<Job> = Lane::new();
+
+/// When the job the line's thread is running began, in microseconds from [`job_clock`]'s epoch
+/// (never 0); 0 while it runs none. With the thin lists the present is itself a job, so a reading
+/// taken inside it ([`peek`]) must count the job's time so far, or the whole job is credited to
+/// the frame after it.
+static JOB_BEGAN: AtomicU64 = AtomicU64::new(0);
+
+/// `at` in microseconds from the first job, plus 1 so that it is never 0.
+fn job_clock(at: Instant) -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    at.saturating_duration_since(*EPOCH.get_or_init(|| at)).as_micros() as u64 + 1
+}
 
 /// Submissions and presents in the line that have not been given to the host
 /// yet.
@@ -953,6 +968,7 @@ pub(super) fn drain() {
         return;
     }
     let began = Instant::now();
+    let _waiting = crate::frame_bound::wait(crate::frame_bound::Wait::LineDrain);
     LANE.drain();
     STATS[DRAINING].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
     STATS[DRAINS].fetch_add(1, Relaxed);
@@ -988,6 +1004,7 @@ fn room(queued: u64) {
     if queued > runs_most() as u64 {
         let began = Instant::now();
         let _waiting = crate::timeline::span("a submission waits for room in the line");
+        let _counted = crate::frame_bound::wait(crate::frame_bound::Wait::LineRoom);
         LANE.wait_runs(runs_most());
         STATS[ROOM].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
     }
@@ -1057,8 +1074,23 @@ pub(super) fn present(
     LANE.push(this as usize, [Job::Present(texture, overlay, shown)]);
     let began = Instant::now();
     let _waiting = crate::timeline::span("a present waits for the one before it to be sent");
+    let _counted = crate::frame_bound::wait(crate::frame_bound::Wait::LinePresent);
     LANE.wait_presents(frames_most());
     STATS[AT_PRESENT].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
+}
+
+/// [`STATS`]' microseconds of what our thread worked ([`BUSY`]), what the title's threads waited at
+/// presents ([`AT_PRESENT`]) and for room in the line ([`ROOM`]), and the unfolding
+/// ([`UNFOLDING`]), read without taking them, for the long-frame line. Counts from 0 after
+/// every [`line`]. What the job in progress has worked so far is added to the first: a job adds
+/// its whole time to [`BUSY`] only when it ends.
+pub(super) fn peek() -> [u64; 4] {
+    let mut r = [BUSY, AT_PRESENT, ROOM, UNFOLDING].map(|i| STATS[i].load(Relaxed));
+    let began = JOB_BEGAN.load(Relaxed);
+    if began != 0 {
+        r[0] += job_clock(Instant::now()).saturating_sub(began);
+    }
+    r
 }
 
 /// For the frame-rate line.

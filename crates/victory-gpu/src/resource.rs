@@ -668,6 +668,25 @@ pub(crate) fn family(format: u32) -> u32 {
     }
 }
 
+/// Whether the driver refuses a copy between two formats (its message 0x36A,
+/// "formats are incompatible"): false if they are of one family (typed and
+/// typeless alike) or one of the pairs it approves for casting (four-channel
+/// 32-bit float with BC2, BC3, BC5, BC6H or BC7; 16-bit four-channel or
+/// two-channel 32-bit with BC1 or BC4; one 32-bit channel with shared
+/// exponent colour). A mirror of what the runtime's validation checks, and
+/// the one rule the region and whole-resource copies (`crate::list`) and the
+/// close autopsy's report share.
+pub(crate) fn copy_formats_refused(a: u32, b: u32) -> bool {
+    let (fa, fb) = (family(a), family(b));
+    if fa == fb {
+        return false;
+    }
+    // (typeless family, the families it may be cast to or from)
+    const APPROVED: [(u32, &[u32]); 4] = [(1, &[73, 76, 82, 94, 97]), (9, &[70, 79]), (15, &[70, 79]), (39, &[67])];
+    let approved = |x: u32, y: u32| APPROVED.iter().any(|&(wide, narrow)| x == wide && narrow.contains(&y));
+    !(approved(fa, fb) || approved(fb, fa))
+}
+
 /// sRGB formats and their linear twins.
 pub(crate) const SRGB: [(u32, u32); 3] = [(29, 28), (91, 87), (93, 88)];
 
@@ -1232,6 +1251,8 @@ pub(crate) extern "system" fn create_heap(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    #[cfg(windows)]
+    let _fb = crate::frame_bound::call(crate::frame_bound::Call::Made);
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -3011,8 +3032,10 @@ pub(crate) fn let_go_idle() {
         usize::MAX
     };
     // First, whatever the card's use: copies of placed textures the title
-    // streamed out (their first page unmapped) that nothing holds and nothing
-    // asked for in `STREAMED_OUT_IDLE_MS`. The title cannot read them, and by
+    // streamed out (their first page unmapped, a quick filter; all of their
+    // layout's range must be unmapped before one goes, `take_unmapped_host`)
+    // that nothing holds and nothing asked for in `STREAMED_OUT_IDLE_MS`.
+    // The title cannot read them, and by
     // age alone they stayed (census run f-h1: 2.0 GB of them on average,
     // 4.4 GB at most, three quarters held by nothing and idle 30 s and more,
     // while the sweep let go older copies still mapped and 9,224 of those were
@@ -3052,11 +3075,12 @@ pub(crate) fn let_go_idle() {
                             && crate::host::references(&host.texture) == 1
                     });
                     if free {
+                        let copy = r.take_unmapped_host(&mut made)?;
                         // Kept, to be retired with the host copy once the
                         // table is not held.
                         let staged = crate::texture::unstage(at as This);
                         r.host.wanted.store(u32::MAX, Relaxed);
-                        made.take().map(|made| (made, staged))
+                        Some((copy, staged))
                     } else {
                         None
                     }
@@ -3259,7 +3283,8 @@ pub(crate) fn let_go_idle() {
         }
     }
     // Every 5 s, also reclaim placed render targets / UAVs whose title memory
-    // has been unmapped and which have been idle and unreferenced for 30 s.
+    // has been unmapped (all of the layout's range, `take_unmapped_host`) and
+    // which have been idle and unreferenced for 30 s.
     static NEXT_DEAD_RT_SWEEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let now_ms = crate::host::now_ms();
     let next_rt = NEXT_DEAD_RT_SWEEP.load(Relaxed);
@@ -3293,9 +3318,10 @@ pub(crate) fn let_go_idle() {
                             && crate::host::references(&host.texture) == 1
                     });
                     if idle {
+                        let copy = r.take_unmapped_host(&mut made)?;
                         r.host.used.store(0, Relaxed);
                         r.host.twin_tried.store(false, Relaxed);
-                        made.take()
+                        Some(copy)
                     } else {
                         None
                     }
@@ -3462,9 +3488,12 @@ pub(crate) static SLOT_EVICT: [std::sync::atomic::AtomicU64; 8] = [const { std::
 /// idle-looking textures (the last, their count), those it kept because a
 /// draw's table showed one of their slots within the idle time, and those
 /// it may not take because a slot shaders pick by index (or a dynamic one,
-/// or one no table showed lately) shows them.
+/// or one no table showed lately) shows them; then how many of them no slot
+/// of a shader-visible heap shows at all (eviction cannot take those), and
+/// of those how many another reference to the texture object holds (no sweep
+/// takes those either).
 #[cfg(windows)]
-pub(crate) static SLOT_STATE: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+pub(crate) static SLOT_STATE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 /// A texture back within this time was a bad victim; one that came back
 /// is not a victim again for [`PROTECT_MS`].
@@ -3483,27 +3512,38 @@ pub(crate) fn slot_evict_line() {
     if slot_evict_settings().is_none() {
         return;
     }
-    let counts = SLOT_EVICT.each_ref().map(|c| c.swap(0, Relaxed));
+    // The independent lifetime report also reads these counters.
+    static LAST: std::sync::Mutex<[u64; 8]> = std::sync::Mutex::new([0; 8]);
+    let counts = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        eviction_delta(&mut last, SLOT_EVICT.each_ref().map(|c| c.load(Relaxed)))
+    };
     let state = SLOT_STATE.each_ref().map(|c| c.load(Relaxed));
     if let Some(text) = slot_evict_text(counts, state) {
         tracing::info!("{text}");
     }
 }
 
+#[cfg(windows)]
+fn eviction_delta(last: &mut [u64; 8], totals: [u64; 8]) -> [u64; 8] {
+    let before = std::mem::replace(last, totals);
+    std::array::from_fn(|i| totals[i].wrapping_sub(before[i]))
+}
+
 /// [`slot_evict_line`]'s text from [`SLOT_EVICT`]'s counts since the last
 /// line and [`SLOT_STATE`]; `None` when nothing was let go, put back to
 /// waiting, made again or given up.
 #[cfg(windows)]
-fn slot_evict_text(counts: [u64; 8], state: [u64; 4]) -> Option<String> {
+fn slot_evict_text(counts: [u64; 8], state: [u64; 6]) -> Option<String> {
     let [gone, bytes, waiting, back, soon, away, given_up, _] = counts;
     if gone + waiting + back + given_up == 0 {
         return None;
     }
-    let [on, kept, blocked, idle] = state;
+    let [on, kept, blocked, idle, unshown, held] = state;
     // Tenths of a second, summed over the textures made again.
     let away = if back == 0 { 0.0 } else { away as f64 / 10.0 / back as f64 };
     Some(format!(
-        "slot eviction since the last line (VICTORY_SLOT_EVICT=1): {gone} host copies of textures let go though slots showed them ({:.1} MB), {waiting} slots put back to waiting; {back} let go before and made again, {soon} of them within {} s (let go too soon), away {away:.1} s on average; {given_up} given up as a draw used the texture meanwhile. Evicting: {}; of the last {idle} idle-looking textures, {kept} kept as a draw's table showed them, {blocked} not to be taken (a slot shaders pick by index shows them)",
+        "slot eviction since the last line (VICTORY_SLOT_EVICT=1): {gone} host copies of textures let go though slots showed them ({:.1} MB), {waiting} slots put back to waiting; {back} let go before and made again, {soon} of them within {} s (let go too soon), away {away:.1} s on average; {given_up} given up as a draw used the texture meanwhile. Evicting: {}; of the last {idle} idle-looking textures, {kept} kept as a draw's table showed them, {blocked} not to be taken (a slot shaders pick by index shows them), {unshown} shown by no slot of a shader-visible heap ({held} of them held by another reference, which no sweep or eviction takes)",
         bytes as f64 / 1e6,
         FAST_BACK_MS / 1000,
         if on != 0 { "yes" } else { "no" },
@@ -3672,6 +3712,7 @@ fn slot_evict(video: Option<[u64; 4]>, idle_ms: u64, frames: u64, flush: u8) -> 
     let all = textures();
     let mut copies = Vec::new();
     let mut raws = std::collections::HashMap::new();
+    let mut held = std::collections::HashSet::new();
     let protect_ms = if over_budget { 10_000 } else { PROTECT_MS };
     for &at in all.iter() {
         // SAFETY: as in `let_go_idle`.
@@ -3692,14 +3733,23 @@ fn slot_evict(video: Option<[u64; 4]>, idle_ms: u64, frames: u64, flush: u8) -> 
             && std::sync::Arc::strong_count(host) == 1
         {
             copies.push((at, stamp & 0xffff_ffff, host.bytes));
-            raws.insert(windows::core::Interface::as_raw(&host.texture) as usize, at);
+            let raw = windows::core::Interface::as_raw(&host.texture) as usize;
+            raws.insert(raw, at);
+            // Held by another reference (a list's keep, a view): no sweep takes
+            // it, and no slot of a heap need show it for that to be so.
+            if crate::host::references(&host.texture) > 1 {
+                held.insert(raw);
+            }
         }
     }
     drop(all);
     if copies.is_empty() {
         return (0, 0);
     }
-    let (slots, kept, blocked, cold) = crate::descriptor::evictable_slots(&raws, frame, cutoff);
+    let (slots, kept, blocked, cold, shown) = crate::descriptor::evictable_slots(&raws, frame, cutoff);
+    let (unshown, unshown_held) = unshown_counts(&raws, &shown, &held);
+    SLOT_STATE[5].store(unshown_held, Relaxed);
+    SLOT_STATE[4].store(unshown, Relaxed);
     SLOT_STATE[3].store(raws.len() as u64, Relaxed);
     SLOT_STATE[2].store(blocked, Relaxed);
     SLOT_STATE[1].store(kept, Relaxed);
@@ -3773,6 +3823,20 @@ fn slot_evict(video: Option<[u64; 4]>, idle_ms: u64, frames: u64, flush: u8) -> 
         crate::host::trail(|| format!("sweep: {n} host copies let go with their slots under pressure ({} KiB)", bytes >> 10));
     }
     (n, bytes)
+}
+
+/// Of the idle-looking textures `raws` (keyed by their texture objects), how
+/// many no slot shows (not in `shown`), and of those how many another
+/// reference holds (in `held`): the textures [`slot_evict`] cannot take
+/// because no slot of a heap shows them.
+#[cfg(windows)]
+fn unshown_counts<V>(
+    raws: &std::collections::HashMap<usize, V>,
+    shown: &std::collections::HashSet<usize>,
+    held: &std::collections::HashSet<usize>,
+) -> (u64, u64) {
+    let unshown = raws.keys().filter(|raw| !shown.contains(raw));
+    unshown.fold((0, 0), |(all, kept), raw| (all + 1, kept + u64::from(held.contains(raw))))
 }
 
 /// Since the start: looks of [`let_go_idle`], their microseconds, and the
@@ -4197,6 +4261,74 @@ pub(crate) fn host_copy(this: This) -> Option<std::sync::Arc<HostTexture>> {
     hosted(this, true).map(|made| made.0)
 }
 
+/// The host description of a title texture's host copy, if it is made (not
+/// made here): for the close autopsy.
+#[cfg(windows)]
+pub(crate) fn host_desc(this: This) -> Option<windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC> {
+    if !is_resource(this) {
+        return None;
+    }
+    // SAFETY: a plain query of a live resource, which the copy holds.
+    made_copy(this).map(|copy| unsafe { copy.texture.GetDesc() })
+}
+
+/// One line on a title resource and its host copy, for the close autopsy:
+/// the title's description, the host copy's, and what tells copies apart
+/// (the level its level 0 is, whether it was grown, its serial). Nothing is
+/// made or counted as a use.
+#[cfg(windows)]
+pub(crate) fn autopsy_line(this: This) -> String {
+    if this.is_null() {
+        return "null".to_string();
+    }
+    if !is_resource(this) {
+        return "not a resource of ours".to_string();
+    }
+    let d = resource(this).desc;
+    let title = format!(
+        "title {}x{}x{} levels {} format {} samples {} flags {:#x}",
+        d.width, d.height, d.depth_or_array_size, d.mip_levels, d.format, d.sample_count, d.flags
+    );
+    if d.dimension == BUFFER {
+        return format!("{title} (a buffer)");
+    }
+    let Some(copy) = made_copy(this) else {
+        return format!("{title}; no host copy made");
+    };
+    // SAFETY: a plain query of a live resource, which the copy holds.
+    let h = unsafe { copy.texture.GetDesc() };
+    // Where the title's memory is (the other lines of the log name textures
+    // by it), the host object, its dimension and layout, how many
+    // subresources it has and the heap it lies in (an error: a reserved
+    // resource).
+    let address = texture_memory(this).map_or(std::ptr::null(), |(at, _)| at);
+    let subresources = u32::from(h.MipLevels.max(1)) * if h.Dimension == windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_TEXTURE3D { 1 } else { u32::from(h.DepthOrArraySize.max(1)) };
+    // SAFETY: a plain query of a live resource, which the copy holds.
+    let heap = unsafe {
+        let (mut properties, mut flags) = Default::default();
+        copy.texture.GetHeapProperties(Some(&mut properties), Some(&mut flags)).map_or("reserved or none".to_string(), |()| format!("type {}", properties.Type.0))
+    };
+    let placed = format!(
+        "; at {address:?}, host object {:?}, dimension {} layout {} subresources {subresources} (planes not counted), heap {heap}",
+        windows::core::Interface::as_raw(&copy.texture),
+        h.Dimension.0,
+        h.Layout.0
+    );
+    format!(
+        "{title}{placed}; host {}x{}x{} levels {} format {} samples {} flags {:#x}; base {} grown {} serial {}",
+        h.Width,
+        h.Height,
+        h.DepthOrArraySize,
+        h.MipLevels,
+        h.Format.0,
+        h.SampleDesc.Count,
+        h.Flags.0,
+        copy.base,
+        copy.grown.load(std::sync::atomic::Ordering::Relaxed),
+        copy.serial
+    )
+}
+
 /// A title texture's host copy if it is made; not made here.
 #[cfg(windows)]
 pub(crate) fn made_copy(this: This) -> Option<std::sync::Arc<HostTexture>> {
@@ -4484,7 +4616,48 @@ pub(crate) fn buffer_bytes(this: This) -> Option<(*mut u8, u64)> {
     (r.desc.dimension == BUFFER).then(|| (r.data(), r.desc.width))
 }
 
+/// Takes `slot` when `[at, at + len)` is proven wholly unmapped; `None`
+/// (and `slot` left as it was) when it is not, when the range is bad or when
+/// the runtime is changing a mapping (the guard is only tried, never waited
+/// for: the caller holds the table and the texture's own lock). The guard is
+/// held while the copy leaves `slot` and is gone when this returns, before
+/// the caller takes the staging lock (`texture::unstage`).
+#[cfg(windows)]
+fn take_if_unmapped<T>(at: usize, len: usize, slot: &mut Option<T>) -> Option<T> {
+    if at == 0 || len == 0 || at.checked_add(len).is_none() {
+        return None;
+    }
+    // Try the mapping guard only; a busy one means a mapping is changing
+    // right now, so the copy stays and a later pass looks again.
+    let reading = crate::watch::title_memory_reading_of_now(at, len)?;
+    // The range checks are done: the proof and the take happen under the guard.
+    take_if_unmapped_under(at, len, &reading, slot)
+}
+
+/// [`take_if_unmapped`] under a guard the caller already holds.
+#[cfg(windows)]
+fn take_if_unmapped_under<T>(at: usize, len: usize, reading: &crate::watch::Reading, slot: &mut Option<T>) -> Option<T> {
+    // Any committed page, unknown region or too fragmented a range keeps the copy.
+    if !crate::texture::wholly_unmapped(at, len, reading) {
+        return None;
+    }
+    // Proven unmapped while the guard is held: the copy can leave its slot.
+    slot.take()
+}
+
 impl Resource {
+    /// The host copy out of `made` (the texture's own lock, held by the
+    /// caller) if all of the texture's layout range is unmapped
+    /// ([`take_if_unmapped`]); `None`, the copy left alone, when the layout
+    /// is not known, the texture is not placed at an address or the runtime
+    /// is changing a mapping.
+    #[cfg(windows)]
+    fn take_unmapped_host(&self, made: &mut Option<Made>) -> Option<Made> {
+        let Backing::Address(address) = self.backing else { return None };
+        let size = usize::try_from(layout_footprint(&self.desc, &texture_layout(&self.desc)?)?.size).ok()?;
+        take_if_unmapped(address as usize, size, made)
+    }
+
     fn data(&self) -> *mut u8 {
         match self.backing {
             Backing::Committed(ref memory) => memory.ptr.as_ptr(),
@@ -4639,6 +4812,8 @@ pub(crate) extern "system" fn create_committed(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    #[cfg(windows)]
+    let _fb = crate::frame_bound::call(crate::frame_bound::Call::Made);
     // SAFETY: the title passes both descriptions (null is tolerated).
     let (Some(&heap), Some(&desc)) = (unsafe { (heap.as_ref(), desc.as_ref()) }) else {
         return E_INVALIDARG;
@@ -4689,6 +4864,8 @@ pub(crate) extern "system" fn create_committed3(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    #[cfg(windows)]
+    let _fb = crate::frame_bound::call(crate::frame_bound::Call::Made);
     const COMMON: u32 = 0;
     create_committed(this, heap, heap_flags, desc, COMMON, clear, iid, out)
 }
@@ -4716,6 +4893,8 @@ pub(crate) extern "system" fn register_page_pool(
     pages: u32,
     out: *mut usize,
 ) -> HRESULT {
+    #[cfg(windows)]
+    let _fb = crate::frame_bound::call(crate::frame_bound::Call::Made);
     if out.is_null() || pages == 0 || !address.is_multiple_of(KIB_64) {
         return E_INVALIDARG;
     }
@@ -4756,6 +4935,8 @@ pub(crate) extern "system" fn create_at_address(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    #[cfg(windows)]
+    let _fb = crate::frame_bound::call(crate::frame_bound::Call::Made);
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -5071,6 +5252,8 @@ pub(crate) extern "system" fn create_placed(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    #[cfg(windows)]
+    let _fb = crate::frame_bound::call(crate::frame_bound::Call::Made);
     // SAFETY: the title passes a description (null is tolerated).
     let Some(&desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -5317,9 +5500,14 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn the_slot_eviction_line_tells_what_eviction_did() {
-        assert_eq!(slot_evict_text([0; 8], [1, 5, 2, 40]), None);
+        let mut last = [0; 8];
+        let cumulative = [3, 12_000_000, 7, 2, 1, 50, 1, 0];
+        assert_eq!(eviction_delta(&mut last, cumulative), cumulative);
+        assert_eq!(eviction_delta(&mut last, cumulative), [0; 8]);
+        assert_eq!(last, cumulative);
+        assert_eq!(slot_evict_text([0; 8], [1, 5, 2, 40, 9, 4]), None);
         // 50 tenths of a second away for the two made again.
-        let text = slot_evict_text([3, 12_000_000, 7, 2, 1, 50, 1, 0], [1, 5, 2, 40]).unwrap();
+        let text = slot_evict_text([3, 12_000_000, 7, 2, 1, 50, 1, 0], [1, 5, 2, 40, 9, 4]).unwrap();
         for part in [
             "3 host copies",
             "(12.0 MB)",
@@ -5332,11 +5520,51 @@ mod tests {
             "40 idle-looking",
             "5 kept",
             "2 not to be taken",
+            "9 shown by no slot",
+            "4 of them held by another reference",
         ] {
             assert!(text.contains(part), "{part:?} in {text:?}");
         }
         // Only made again, nothing let go this time: still told.
-        assert!(slot_evict_text([0, 0, 0, 1, 0, 30, 0, 0], [0, 0, 0, 0]).is_some_and(|t| t.contains("Evicting: no")));
+        assert!(slot_evict_text([0, 0, 0, 1, 0, 30, 0, 0], [0, 0, 0, 0, 0, 0]).is_some_and(|t| t.contains("Evicting: no")));
+    }
+
+    /// Textures no slot shows are counted apart from those a slot shows, and
+    /// of them those another reference holds.
+    #[cfg(windows)]
+    #[test]
+    fn textures_shown_by_no_slot_are_counted_with_those_held() {
+        use std::collections::{HashMap, HashSet};
+        let raws: HashMap<usize, u8> = (1..=6).map(|raw| (raw, 0)).collect();
+        // 1 and 2 are shown by a slot; 3, 4, 5 and 6 are not; 4 and 6 are held,
+        // as is 1 (shown, so not counted) and 99 (not idle-looking at all).
+        let shown: HashSet<usize> = [1, 2].into();
+        let held: HashSet<usize> = [1, 4, 6, 99].into();
+        assert_eq!(unshown_counts(&raws, &shown, &held), (4, 2));
+        assert_eq!(unshown_counts(&raws, &HashSet::new(), &HashSet::new()), (6, 0));
+        assert_eq!(unshown_counts(&HashMap::<usize, u8>::new(), &shown, &held), (0, 0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn idle_detach_keeps_a_mapped_middle_page() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE,
+            PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        const PAGE: usize = 4096;
+        // SAFETY: only operate on our own three-page test reservation.
+        unsafe {
+            let base = VirtualAlloc(std::ptr::null(), 3 * PAGE, MEM_RESERVE, PAGE_NOACCESS);
+            assert!(!base.is_null());
+            let middle = base.byte_add(PAGE);
+            assert_eq!(VirtualAlloc(middle, PAGE, MEM_COMMIT, PAGE_READWRITE), middle);
+            let mut owner = Some(7);
+            assert_eq!(take_if_unmapped_under(base as usize, 3 * PAGE, &crate::watch::title_memory_reading(), &mut owner), None);
+            assert_eq!(owner, Some(7));
+            assert_ne!(VirtualFree(middle, PAGE, MEM_DECOMMIT), 0);
+            assert_eq!(take_if_unmapped_under(base as usize, 3 * PAGE, &crate::watch::title_memory_reading(), &mut owner), Some(7));
+            assert_eq!(owner, None);
+            assert_ne!(VirtualFree(base, 0, MEM_RELEASE), 0);
+        }
     }
 
     /// Between the lines nothing starts; over the high one eviction starts
@@ -5395,6 +5623,45 @@ mod tests {
         let top = (1u64 << 31) - 3;
         assert!(seen_since(stamp(top + 5), top, top + 10));
         assert!(!seen_since(stamp(top - 1), top, top + 10));
+    }
+
+    /// A BC7 view is a twin of a BC3 texture (same size of block) yet the
+    /// host refuses a copy between them: the twin loop of a region copy must
+    /// tell them apart by family, and copy UNORM and sRGB of one family.
+    #[test]
+    fn block_twins_of_another_family_differ_in_family() {
+        assert_eq!(element(78), element(98));
+        for other in [98, 99, 83, 95, 74] {
+            assert_eq!(element(78), element(other));
+            assert_ne!(family(78), family(other), "{other}");
+        }
+        assert_eq!(family(77), family(78));
+        assert_eq!(family(98), family(99));
+    }
+
+    /// The one rule the copy loops and the autopsy share: a twin of another
+    /// block family is refused (seeded, not copied); one family's typed and
+    /// sRGB formats and the approved casts are copied.
+    #[test]
+    fn copy_formats_refused_by_family_and_approved_pairs() {
+        // BC3 sRGB against BC7 sRGB and UNORM, BC5, BC6H and BC2.
+        for other in [98, 99, 83, 95, 74] {
+            assert!(copy_formats_refused(78, other), "{other}");
+            assert!(copy_formats_refused(other, 78), "{other}");
+        }
+        // The same family (UNORM and sRGB, itself) is copied.
+        for other in [77, 76, 78] {
+            assert!(!copy_formats_refused(78, other), "{other}");
+        }
+        assert!(!copy_formats_refused(98, 99));
+        // The approved casts: float RGBA with BC3, 16-bit RGBA with BC1, one
+        // 32-bit channel with shared exponent colour (41 against 67).
+        assert!(!copy_formats_refused(2, 78));
+        assert!(!copy_formats_refused(10, 71));
+        assert!(!copy_formats_refused(41, 67));
+        assert!(!copy_formats_refused(67, 41));
+        // BC1 against BC4 is not one.
+        assert!(copy_formats_refused(71, 80));
     }
 
     #[test]

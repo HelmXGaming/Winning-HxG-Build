@@ -78,6 +78,56 @@ Based on VIctory-NVIDIA (https://github.com/trustno1-coder/VIctory-NVIDIA), GPL-
 **Download:** [latest test build](https://github.com/Kemerd/Broadside-RT/releases) (`victory.exe`, `victory-win10.exe`, `PLAY.cmd`, `LaunchAMD.bat` and `PRECOMPILE.cmd`).
 Put them next to your own `random_xbox_game.exe` and double-click `PLAY.cmd`, or `LaunchAMD.bat` on an AMD or Intel card.
 
+## Ray tracing on the RTX cores. The real kind.
+
+The game was written for a console, and it never calls a ray tracing API. It walks its own acceleration structures in
+compute shaders, one loop per ray, built around the console GPU's box and triangle test instruction. Port that the
+obvious way and you get software ray tracing: the same loops, translated, the test done in shader maths, and your RT
+cores sitting idle. That is the **emulated** mode here, and it works.
+
+The **native** modes put the RT cores to work:
+
+- **Real DXR structures.** The game's own builder calls are caught, its compressed meshes decoded, and bottom and top
+  level acceleration structures are built on the card from them, rebuilt as the game rebuilds its own.
+- **Real hardware traversal.** The game's per-ray trace programs are rewritten when they are translated, so each of
+  those rays is an inline `RayQuery` trace: the RTX cores walk the structure, and no shader loop walks its boxes.
+  The game's wave walks are the exception, below.
+- **Two ways to decide a hit.** Launcher speed choice **7** (native): the card hands over each triangle the ray
+  crosses and the game's own test decides it, so the picture follows the game's rules. Choice **2** (native with the
+  card's triangle): the card decides that too. In a counted run its answer differed from the game's own test on
+  about 6.5% of the triangles handed over, so its picture can differ, and as shipped it drives fewer walks than 7.
+  Use 7 unless you are comparing.
+- **How much is native today.** In a counted run of choice 7's walk, about 93% of the game's per-ray walks were
+  driven by the RTX cores.
+  The rest fall back to the game's own loop. Its wave walks (the shadow traces among them) keep their own loop too,
+  with the card ending the misses early and cutting the distance of the rest.
+
+What it is not yet: much faster. Tracing costs the card about what the emulated walk costs (24 to 27 fps native
+against 22 emulated in our runs). This release gets the rays onto the hardware. Making that pay is the next work.
+Details: [docs/fork-ray-tracing.md](docs/fork-ray-tracing.md).
+
+## Frame rates (test 14)
+
+RTX 5090 and i9-14900K, 2560x1440, DLSS Quality with Ray Reconstruction, standing in the open world. Each row is the
+**best run** we measured for that mode, not an average of runs.
+
+| | median | best | median with frame generation 6x | best with frame generation 6x |
+|---|---|---|---|---|
+| Ray tracing off, as shipped | 29.3 fps | 31.2 fps | about 176 | about 187 |
+| Ray tracing off, two pacing lines | **35.5 fps** | **37.4 fps** | **219, measured** | **228, measured** |
+| Native ray tracing on the RTX cores (choice 7), two pacing lines | **27.4 fps** | **29.3 fps** | about 164 | about 176 |
+
+- Median and best are rendered frames: the median frame of the run, and its fastest 5 seconds.
+- "Measured" is what frame generation 6x showed in that run: 219 frames a second on average, 228 at most. "About" is
+  the rendered rate times 6, not a measurement.
+- The two pacing lines are `VICTORY_REFLEX_ORIGIN_SLEEP=0` and `VICTORY_IMAGE=1` in
+  `%LOCALAPPDATA%\victory\victory-settings.txt`. They are off as shipped: they can add up to a frame of latency, and
+  they have not had long runs yet.
+- Native ray tracing without the two lines measured 18.6 fps on an earlier build. Other native runs with them came in
+  at 24.0 fps.
+- For scale: upstream's official settings measured 11.8 fps median and 18.3 best on this PC, on another day and
+  without frame generation.
+
 ## Precompile: every shader in about half a minute
 
 `PRECOMPILE.cmd` translates every shader of the game and builds its pipelines before you play. One run of the current
@@ -96,11 +146,6 @@ build, measured, start to finish in **1 minute 13 seconds**:
 - Why it is quick: every core translates from one shared list, and translations are cached by the translator's own
   source, not by `victory.exe`. A new build that leaves the translator alone keeps every translation and asks for no
   precompile at all.
-
-| RTX 5090, 2560x1440, DLSS Quality, open world, no frame generation | official settings | this fork (fast) |
-|---|---|---|
-| median | 11.8 fps | **21.9 fps** |
-| best | 18.3 fps | **31.9 fps** |
 
 ## Bug ##
 1. If faces invisible restart game once
@@ -130,7 +175,7 @@ Enter starts with the recommended settings, or with your last ones. **C** walks 
    says so at the top of the picture.
 8. **Frame cap:** none, 30, 60, 120, 144 or any.
 9. **Interface on ultrawide screens:** kept 16:9 in the middle, or stretched.
-10. **Speed:** fast (recommended), plain (only the sampler tables, none of the fast switches), or fast with the title's own ray tracing (experimental, 14-17 fps at 2560x1440 on an RTX 5090 with its card stamps on; the switch alone is still to be measured).
+10. **Speed:** fast (recommended), plain (only the sampler tables, none of the fast switches), or fast with the title's own ray tracing: emulated (experimental, 14-17 fps at 2560x1440 on an RTX 5090 with its card stamps on; the switch alone is still to be measured), guided or bound only on the RTX cores (experimental), or native on the RTX cores (the RTX cores trace every ray and the game decides each triangle) or native with the card's triangle (the RTX cores trace every ray and the card decides each triangle).
 
 The choices are remembered; `PLAY.cmd last` starts with no questions. What the F1 menu saved for these (picture,
 console, DLSS, Ray Reconstruction, frame generation, frame cap, window, Reflex, HDR, HDR paper white, interface,
@@ -199,7 +244,7 @@ ever created on this PC, which takes much longer.
 - **32:9 and HDR10.** The display mode is patched wider, so the camera, culling and motion vectors are made for
   the wide picture; the interface stays 16:9 in the middle. The upload memory that crashed 32:9 runs is fixed.
 - **NVIDIA Reflex.** Low latency mode is on by itself whenever frame generation is on, which takes back much of the delay generated frames add. The launcher turns it on with boost by default.
-- **Ray tracing (experimental).** The title's own builder calls are interposed (`VICTORY_RT_NATIVE=1`) and its
+- **Ray tracing (emulated, guided and bound only: experimental).** The title's own builder calls are interposed (`VICTORY_RT_NATIVE=1`) and its
   structures are built and traced in place on the card. It reaches the world and keeps going at 14-17 fps at
   2560x1440 on an RTX 5090 (59.4-70.9 ms a frame against 39.0 without it, measured with the card stamps of
   `VICTORY_BVH_STATS=1` on, against an off run that drew fewer draws; the switch alone is still to be measured);
@@ -212,12 +257,15 @@ ever created on this PC, which takes much longer.
   title's own walk starting just short of the card's nearest hit. `VICTORY_RT_HW=bound` (BOUND ONLY) is that bound
   alone, as ON first shipped, kept to measure ON against; `check` and `check-guided` (CHECK, CHECK GUIDED) count the
   bound's and the guided walk's answers against the title's whole walk. Built, not yet measured in the game. The
-  launcher's ray tracing choice (speed screen) starts emulated (3); 4 is the RTX cores (ON) and 5 is BOUND ONLY, both
+  launcher's ray tracing choice (speed screen) starts emulated (4); 5 is the RTX cores (ON, guided) and 6 is BOUND ONLY, both
   opt-in. The title's compressed meshes are now decoded for the RTX cores, so the world's scenes are built whole on
   them, but ON is still slower than emulated in the world (13.8 against 17.7 fps over six minutes on an RTX 5090):
   the title's own walk still runs after the card's hit.
   Next: compacted sizes known on the CPU at the call (the race behind the lost accesses), from a builder of our own;
   then DLSS Ray Reconstruction. Shadow rays on RayQuery would save at most about 1.6 ms a frame.
+  The native modes (launcher choices 7 and 2) trace every ray on the RTX cores: in native the title still decides
+  each triangle, in native with the card's triangle the card decides. Measured, their card time is the same as the
+  emulated walk's.
   Details: `docs/fork-ray-tracing.md`.
 
 ## How the frame pipeline was rebuilt
@@ -344,6 +392,9 @@ optional custom mouse-and-keyboard profile continues to use gamepad prompts.
 - **If it crashes,** it leaves `crash-<time>.log` (the run's log, ending with
   the crash report) and `crash-<time>.dmp` (a small minidump) next to
   `PLAY.cmd`, and the launcher names them. Send both.
+  Only the 5 newest crashes are kept there, and the title's own dumps are
+  kept to the 2 newest (a line `VICTORY_CRASH_FILES_KEEP=0` or
+  `VICTORY_TITLE_DUMPS_KEEP=0` in `%LOCALAPPDATA%\victory\victory-settings.txt` keeps all), so old ones do not fill the drive.
 - Settings, saves, caches, logs and NVIDIA's and AMD's files are kept under
   `%LOCALAPPDATA%\victory`. The one exception is on Windows 10. Its own Direct3D 12
   stops at shader model 6.5, and the game's translated shaders need 6.6. Without
@@ -564,6 +615,11 @@ on, so the launch options are the script's own.
    (a hashtable cannot be written on a command line): several of them
    comma-separated, in one argument —
    `-More VICTORY_GAMEPAD_LOG=1,VICTORY_AMBIENT=0.8`. `NAME=` unsets a switch.
+
+   For timed runs started by a script with nobody at the PC: `VICTORY_AUTOPILOT=1` taps the pad's A every
+   2 s while the picture is a screen that waits for a button (under `VICTORY_AUTOPILOT_WORLD_DRAWS`, 1500, draws a
+   frame), and stops for good once the world has been drawn for 10 s; `walk` then also holds the left stick forward. It presses through the stand-in pad, so it needs the default
+   `VICTORY_ONE_PAD` (or no pad connected).
 
 4. Controllers: Steam, **Settings → Controller** — turn on **Steam Input for
    Xbox/PlayStation controllers** and **Generic Gamepad Configuration Support**
@@ -860,7 +916,7 @@ The first wide start patches and writes its own copy of the image
 What the F1 menu saved (`victory-settings.txt`) goes over these at every start;
 delete that file to go back to them. Full screen: start the game, then run
 `.\scripts\fullscreen.ps1` in another window. Logs go to
-`%LOCALAPPDATA%ictory\logs`, saves to `%LOCALAPPDATA%ictory\data`. Alt+Enter toggles
+`%LOCALAPPDATA%\victory\logs`, saves to `%LOCALAPPDATA%\victory\data`. Alt+Enter toggles
 borderless full screen; exclusive full screen isn't used.
 
 `Play-MyRig.cmd` (`scripts\play-rig.ps1`) is a wrapper around `victory.exe play`

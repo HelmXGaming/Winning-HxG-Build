@@ -113,7 +113,7 @@ mod guide;
 #[path = "native.rs"]
 mod native;
 #[cfg(test)]
-pub(in crate::emit) use native::{TEST_MASKS, TEST_SEAL_AT};
+pub(in crate::emit) use native::{TEST_MASKS, TEST_PLACES_AT, TEST_SEAL_AT};
 
 /// The slot a lane's walk is marked with once it is known to run without a
 /// trace (-2: neither a slot's number nor -1, none traced): its first node
@@ -167,6 +167,30 @@ pub const RAY_QUERY_CHECK_NATIVE: u32 = 7;
 /// [`RAY_QUERY_CHECK_NATIVE`]): the trace uses the walk's own instance mask
 /// where one is recognised (`VICTORY_RT_HW_MASK=1`).
 pub const RAY_QUERY_MASKED: u32 = 0x100;
+/// Or'ed into a native mode ([`RAY_QUERY_NATIVE`] to
+/// [`RAY_QUERY_CHECK_NATIVE`]), beside [`RAY_QUERY_MASKED`] or alone: the
+/// resolve finds the title's instance node of a candidate by the table of
+/// places the host fills on the card, not at the candidate's own index
+/// (on in `native` and `check-native` unless `VICTORY_RT_HW_PLACES=0`, in `native-card`
+/// only with `=1`, `guide.rs` `hw_resolve`).
+pub const RAY_QUERY_PLACES: u32 = 0x200;
+/// Or'ed into [`RAY_QUERY_NATIVE`] alone (`VICTORY_RT_HW_OWN_DONE=1`, a
+/// diagnostic: the picture is wrong): a lane whose resolve of a candidate
+/// fails leaves the walk as done, four `NONE`, instead of handing it to the
+/// title's own box test. Measures native without its per-lane fallback.
+/// 0x400 and 0x800 are kept for other uses.
+pub const RAY_QUERY_OWN_DONE: u32 = 0x1000;
+/// Or'ed into [`RAY_QUERY_NATIVE`] alone (`VICTORY_RT_HW_FLOOR_TRACE=1`, a
+/// diagnostic: the picture is wrong): the first box test of a lane walk traces
+/// the walk's ray with `FORCE_OPAQUE` to its end, then ends the walk as done
+/// with four `NONE`. The card's inline walk of these rays and what lies
+/// outside the walks, with no candidate handed to the title.
+pub const RAY_QUERY_FLOOR_TRACE: u32 = 0x2000;
+/// Or'ed into [`RAY_QUERY_NATIVE`] alone (`VICTORY_RT_HW_FLOOR_MISS=1`, a
+/// diagnostic: the picture is wrong): the first box test of a lane walk ends
+/// the walk as done with four `NONE` and no trace. What lies outside the
+/// walks.
+pub const RAY_QUERY_FLOOR_MISS: u32 = 0x4000;
 
 static HOST_RAY_QUERY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(RAY_QUERY_OFF);
 
@@ -184,7 +208,10 @@ pub fn set_host_ray_query(mode: u32) {
 }
 
 /// The mode [`set_host_ray_query`] keeps for `word`: itself when it is one
-/// of the eight, or a native one with [`RAY_QUERY_MASKED`] or'ed in, else
+/// of the eight, or a native one with [`RAY_QUERY_MASKED`] or
+/// [`RAY_QUERY_PLACES`] (or both) or'ed in, or [`RAY_QUERY_NATIVE`] with one
+/// of the floors ([`RAY_QUERY_OWN_DONE`], [`RAY_QUERY_FLOOR_TRACE`],
+/// [`RAY_QUERY_FLOOR_MISS`]) or'ed in, with those two flags or without, else
 /// [`RAY_QUERY_OFF`]. Pure, for testing.
 pub(crate) fn ray_query_mode(word: u32) -> u32 {
     let (mode, flags) = (word & 0xFF, word & !0xFF);
@@ -194,10 +221,51 @@ pub(crate) fn ray_query_mode(word: u32) -> u32 {
     if flags == 0 {
         return mode;
     }
-    if flags == RAY_QUERY_MASKED && mode >= RAY_QUERY_NATIVE { word } else { RAY_QUERY_OFF }
+    // (a floor rides on plain native alone, and only one of them at a time)
+    let floors = flags & FLOOR_BITS;
+    if floors != 0 && (mode != RAY_QUERY_NATIVE || floors.count_ones() != 1) {
+        return RAY_QUERY_OFF;
+    }
+    if flags & !(RAY_QUERY_MASKED | RAY_QUERY_PLACES | FLOOR_BITS) == 0 && mode >= RAY_QUERY_NATIVE { word } else { RAY_QUERY_OFF }
 }
 
-/// The mode of a host word without its flags ([`RAY_QUERY_MASKED`]).
+/// The three floor flags of the host word.
+const FLOOR_BITS: u32 = RAY_QUERY_OWN_DONE | RAY_QUERY_FLOOR_TRACE | RAY_QUERY_FLOOR_MISS;
+
+/// Which diagnostic floor, if any, the host word asks of the driven lane
+/// walks (`native.rs`). Every floor draws a wrong picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Floor {
+    /// None: the walk is what it always was.
+    None,
+    /// [`RAY_QUERY_OWN_DONE`].
+    OwnDone,
+    /// [`RAY_QUERY_FLOOR_TRACE`].
+    Trace,
+    /// [`RAY_QUERY_FLOOR_MISS`].
+    Miss,
+}
+
+impl Floor {
+    /// The floor of host word `word`: the first of own done, trace and miss
+    /// that is set, and none with the word not plain native's.
+    pub(super) fn of(word: u32) -> Floor {
+        if base(word) != RAY_QUERY_NATIVE {
+            Floor::None
+        } else if word & RAY_QUERY_OWN_DONE != 0 {
+            Floor::OwnDone
+        } else if word & RAY_QUERY_FLOOR_TRACE != 0 {
+            Floor::Trace
+        } else if word & RAY_QUERY_FLOOR_MISS != 0 {
+            Floor::Miss
+        } else {
+            Floor::None
+        }
+    }
+}
+
+/// The mode of a host word without its flags ([`RAY_QUERY_MASKED`],
+/// [`RAY_QUERY_PLACES`] and the floors).
 pub(in crate::emit) fn base(mode: u32) -> u32 {
     mode & 0xFF
 }
@@ -252,6 +320,13 @@ pub(super) struct HardwareWalks<'a> {
     /// uses the walk's own instance mask where one is recognised
     /// ([`super::super::walks::WalkMask`], `native.rs` `nat_mask`).
     pub(super) masked: bool,
+    /// [`RAY_QUERY_PLACES`] is or'ed into the host word: the resolve takes the
+    /// title's instance node of a candidate from the table of places
+    /// (`native.rs` `nat_advance`).
+    pub(super) places: bool,
+    /// A floor is or'ed into the host word ([`Floor::of`]): a diagnostic that
+    /// draws a wrong picture.
+    pub(super) floor: Floor,
     /// Made in the entry block before the first IR block is lowered.
     pub(super) made: Option<HardwareMade>,
 }
@@ -274,6 +349,8 @@ impl<'a> HardwareWalks<'a> {
             native: native(word),
             card: mode == RAY_QUERY_NATIVE_CARD,
             masked: native(word) && word & RAY_QUERY_MASKED != 0,
+            places: native(word) && word & RAY_QUERY_PLACES != 0,
+            floor: Floor::of(word),
             made: None,
         }
     }
@@ -369,6 +446,31 @@ pub(super) struct HardwareNative {
     /// writes it, `nat_boxes` counts [`rt_count::MASK_WRONG`] from it). None
     /// otherwise, which declare no such variable.
     pub(super) hidden: Option<V>,
+    /// `check-native`: whether any step of this walk found a candidate, 0 or 1
+    /// (an `i32`, set by `native.rs` `nat_boxes`, reset with the state): a
+    /// hit of the title's after the card's end in a walk that never had one
+    /// is counted apart ([`rt_count::LOST_ON_MISS`]). None otherwise.
+    pub(super) had: Option<V>,
+    /// `check-native`: the extent the title's own walk began with once the
+    /// driven walk was over (an `f32`, -inf until then): `rt_count::LATE_COMMIT`
+    /// counts the walk once its extent at a node test is below it (a lower bound
+    /// of the walks that committed nearer: a commit in the walk's last node is
+    /// not seen), and takes it back to -inf.
+    pub(super) after: Option<V>,
+    /// `check-native`: whether a hit of the title's was lost in this walk
+    /// already (0 or 1, an `i32`), for the counts of walks apart from those of
+    /// tests.
+    pub(super) lost: Option<V>,
+    /// `check-native`: whether the bottom level of the last candidate that
+    /// resolved carries the rehydrated mark (0 or 1, an `i32`).
+    pub(super) statics: Option<V>,
+    /// `check-native`: what the last candidate that resolved says of the instance
+    /// it offers (an `i32`, bit 0 the node was found at a place other than the
+    /// candidate's index, bit 1 the node's id is not the candidate's, bit 2 its bottom level is framed:
+    /// header dword 15 negative). Kept
+    /// because the instance is handed either at the step that found it or, when
+    /// the title was not at the top root then, at a later one: both count from it.
+    pub(super) offer: Option<V>,
 }
 
 /// What a guided lane walk keeps of its trace's hit (`guide.rs`), made in
@@ -1267,6 +1369,7 @@ impl<'a> Lower<'a> {
         let native = (native_mode && lanes && guided.is_some()).then(|| {
             let query = self.s.ray_query(ray_flags::FORCE_NON_OPAQUE);
             let (start, minus, word, none) = (self.s.m.i32(bvh::NAT_START), self.s.m.i32(u32::MAX), self.s.m.i32(0), self.s.m.i32(bvh::NONE));
+            let gone = self.s.m.f32(f32::NEG_INFINITY.to_bits());
             HardwareNative {
                 query,
                 state: self.s.m.private_global("walk_nat_state", start),
@@ -1277,6 +1380,11 @@ impl<'a> Lower<'a> {
                 head: [self.s.m.private_global("walk_nat_head_lo", word), self.s.m.private_global("walk_nat_head_hi", word)],
                 tri: [self.s.m.private_global("walk_nat_tri_lo", none), self.s.m.private_global("walk_nat_tri_hi", word)],
                 hidden: (check_mode && masked).then(|| self.s.m.private_global("walk_nat_hidden", word)),
+                had: check_mode.then(|| self.s.m.private_global("walk_nat_had", word)),
+                after: check_mode.then(|| self.s.m.private_global("walk_nat_after", gone)),
+                lost: check_mode.then(|| self.s.m.private_global("walk_nat_lost", word)),
+                statics: check_mode.then(|| self.s.m.private_global("walk_nat_static", word)),
+                offer: check_mode.then(|| self.s.m.private_global("walk_nat_offer", word)),
             }
         });
         // Check mode: the counts buffer, where this program's counts begin,
@@ -1333,6 +1441,23 @@ impl<'a> Lower<'a> {
             self.s.m.store(c, n.cur, minus);
             self.s.m.store(c, n.skip, minus);
             self.s.m.store(c, n.tri[0], none);
+            if let Some(had) = n.had {
+                let unseen = self.s.m.i32(0);
+                self.s.m.store(c, had, unseen);
+            }
+            // (nor has the new walk lost a hit or begun its own walk after the card's)
+            if let Some(lost) = n.lost {
+                let none_lost = self.s.m.i32(0);
+                self.s.m.store(c, lost, none_lost);
+            }
+            if let Some(statics) = n.statics {
+                let not_static = self.s.m.i32(0);
+                self.s.m.store(c, statics, not_static);
+            }
+            if let Some(after) = n.after {
+                let gone = self.s.m.f32(f32::NEG_INFINITY.to_bits());
+                self.s.m.store(c, after, gone);
+            }
         }
         // (check guided: the new walk has no triangle of the card's yet, so
         // a test of the last walk's is not counted as one of its own; only

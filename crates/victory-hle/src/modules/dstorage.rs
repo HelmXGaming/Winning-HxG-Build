@@ -984,6 +984,32 @@ fn walls_trace() -> u8 {
 /// (for the walls trace: a request names its file by that address).
 static WALLS_FILES: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
 
+/// Counts a finished request into `victory_gpu::loading::DSTORAGE_DONE` (requests, destination
+/// bytes of the ones that succeeded, worker nanoseconds) for the long-frame line. On the worker
+/// that ran it, three relaxed adds, no lock.
+fn note_done(request: &Request, result: &Result<(), HRESULT>, started: std::time::Instant) {
+    let done = &victory_gpu::loading::DSTORAGE_DONE;
+    done[0].fetch_add(1, Ordering::Relaxed);
+    if result.is_ok() {
+        done[1].fetch_add(u64::from(request.destination_size), Ordering::Relaxed);
+    }
+    done[2].fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+}
+
+/// Runs `notice`, the call that tells the layer a request's bytes are in the title's memory
+/// (`victory_gpu::kernel_will_write`, `xmem::pages_written`), and counts it into
+/// `victory_gpu::loading::DSTORAGE_NOTICED` (notices, nanoseconds) for the long-frame line. On the
+/// worker that ran the request. The notice takes the guards' lock and changes page protection
+/// under it, which frame threads need too, so its time is what a frame can meet.
+fn noticed<T>(notice: impl FnOnce() -> T) -> T {
+    let started = std::time::Instant::now();
+    let out = notice();
+    let counts = &victory_gpu::loading::DSTORAGE_NOTICED;
+    counts[0].fetch_add(1, Ordering::Relaxed);
+    counts[1].fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    out
+}
+
 /// The walls trace's line for a request that is done.
 fn walls_request(request: &Request, result: &Result<(), HRESULT>, started: std::time::Instant) {
     let level = walls_trace();
@@ -1285,6 +1311,7 @@ fn work(scheduler: &'static Scheduler) {
         let reading = victory_gpu::timeline::span("streaming: a request");
         let result = execute(&job.request);
         reading.end();
+        note_done(&job.request, &result, started);
         walls_request(&job.request, &result, started);
         stream_log::request(&job, started, &result);
         if let Some(traced) = traced {
@@ -2670,11 +2697,13 @@ fn into_destination(
         drop(writing);
         // Again now that the bytes are there: a texture looked at in between
         // was uploaded without them (`xmem::pages_written`).
-        if super::xmem::stream_notice() {
-            victory_gpu::kernel_will_write(request.destination as usize, len);
-        } else {
-            victory_gpu::title_memory_written(request.destination as usize, len, false);
-        }
+        noticed(|| {
+            if super::xmem::stream_notice() {
+                victory_gpu::kernel_will_write(request.destination as usize, len);
+            } else {
+                victory_gpu::title_memory_written(request.destination as usize, len, false);
+            }
+        });
         return filled;
     }
     let offset = (request.page_offset & 0xffff) as usize;
@@ -2714,7 +2743,7 @@ fn into_pages(
     // place through one view.
     if let Some(mut window) = super::xmem::page_window(pages, offset, len) {
         let filled = fill(window.bytes()).map(drop);
-        super::xmem::pages_written(pages, offset, len);
+        noticed(|| super::xmem::pages_written(pages, offset, len));
         return filled;
     }
     let mut data = Scratch::zeroed(len);
@@ -2735,7 +2764,7 @@ fn into_pages(
         written = super::xmem::write_physical(pages, offset, &data[..n]);
     }
     if written {
-        super::xmem::pages_written(pages, offset, n);
+        noticed(|| super::xmem::pages_written(pages, offset, n));
         if tries > 0 {
             tracing::info!(offset, len, tries, "dstorage: a destination's physical pages written after a retry");
         }
@@ -3005,6 +3034,30 @@ mod tests {
         assert_eq!(wait(array, 0), S_OK);
         assert_eq!(raw, plain[5000..6000]);
         assert_eq!(inflated, plain);
+        void(queue, 0x40);
+    }
+
+    /// A finished request is counted for the long-frame line: other tests run workers at the
+    /// same time, so the counters only have to grow by this request's share.
+    #[test]
+    fn a_finished_request_is_counted_for_the_long_frame_line() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let plain = pattern(8192);
+        let (_dir, file) = file_with(&plain);
+        let (queue, array) = (new_queue(0), status_array(1));
+        let done = &victory_gpu::loading::DSTORAGE_DONE;
+        let before = [0, 1].map(|i| done[i].load(Relaxed));
+        let noticed_before = victory_gpu::loading::DSTORAGE_NOTICED[0].load(Relaxed);
+        let mut raw = vec![0u8; 4096];
+        enqueue(queue, &request(0, raw.as_mut_ptr().cast(), 4096, file, 0, 4096));
+        enqueue_status(queue, array, 0);
+        void(queue, 0x30);
+        assert_eq!(wait(array, 0), S_OK);
+        assert_eq!(raw, plain[..4096]);
+        assert!(done[0].load(Relaxed) > before[0]);
+        assert!(done[1].load(Relaxed) >= before[1] + 4096);
+        // and its notice that the bytes are in memory
+        assert!(victory_gpu::loading::DSTORAGE_NOTICED[0].load(Relaxed) > noticed_before);
         void(queue, 0x40);
     }
 

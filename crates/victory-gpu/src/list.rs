@@ -19,6 +19,8 @@ use crate::queue::Written;
 use crate::resource::PAGEABLE_IIDS;
 
 #[cfg(windows)]
+mod autopsy;
+#[cfg(windows)]
 pub(crate) mod thin;
 
 const ALLOCATOR_IIDS: [Iid; 4] = [
@@ -925,6 +927,80 @@ extern "system" fn close(this: This) -> HRESULT {
     }
     S_OK
 }
+/// [`close`] for a list whose calls are translated on a thread of ours: says
+/// whether the driver took the list, and does not end the run if it did not
+/// (the close autopsy looks for the call, [`autopsy`]). Null, or a list with
+/// no host list, recorded nothing and is taken.
+#[cfg(windows)]
+pub(super) fn close_checked(this: This) -> windows::core::Result<()> {
+    let _called = crate::timeline::span("the title's Close");
+    check_put(&[this], "Close");
+    match host_list(this) {
+        Some(host) => host.close_result(),
+        None => Ok(()),
+    }
+}
+
+/// The close of a list that records the first `upto` steps of it only
+/// ([`crate::host::HostList::close_steps`]), leaving out step `leave` (none:
+/// `usize::MAX`), for the close autopsy.
+#[cfg(windows)]
+fn close_part(this: This, upto: usize, leave: usize) -> windows::core::Result<()> {
+    match host_list(this) {
+        Some(host) => host.close_with(upto, leave),
+        None => Ok(()),
+    }
+}
+
+/// Gives the list `this` a new host list, with an allocator of its own, in
+/// place of the one it has, and lets that one go (for the close autopsy,
+/// [`autopsy`]). A host list whose close the driver refused is left open and
+/// in error: it cannot be reset, and the next recording of the list (which
+/// begins with a reset) would be refused for that. The new list is left open
+/// and empty as a submission leaves the title's
+/// ([`crate::host::HostList::leave_open`]), so the reset that follows finds it
+/// so. Whether one could be made; if not, the list is as it was.
+#[cfg(windows)]
+pub(super) fn renew_host(this: This) -> bool {
+    if this.is_null() {
+        return false;
+    }
+    // A list of its own, not an idle one: an idle list's allocator has
+    // served other recordings.
+    let fresh = match crate::host::host().map(|h| h.new_list()) {
+        Some(Ok(fresh)) => fresh,
+        Some(Err(e)) => {
+            tracing::warn!(error = %e, "no new host command list for the close autopsy");
+            return false;
+        }
+        None => return false,
+    };
+    fresh.leave_open();
+    // SAFETY: a list of ours that nothing records into or submits while the
+    // autopsy has it (a scratch list, or the recording's own back list, which
+    // belongs to the thread that translates it).
+    let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+    list.host = Some(fresh);
+    true
+}
+
+/// Lets go of a list of ours that the close autopsy took from
+/// [`thin::scratch_list`] and that must not be used again (its close was
+/// refused, or a reset of it): its descriptor slots are given back as a
+/// submitted list's are, the waits it recorded are dropped, and the list is
+/// freed, not given back to the lists nobody uses.
+#[cfg(windows)]
+pub(super) fn discard(this: This) {
+    if this.is_null() {
+        return;
+    }
+    VALUE_WAITS.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(list, _)| list != this as usize);
+    // SAFETY: a list made by `boxed` that nothing else holds.
+    let list = unsafe { Box::from_raw(this.cast_mut().cast::<List>()) };
+    list.state.lock().unwrap_or_else(|e| e.into_inner()).tables_done(true);
+    drop(list);
+}
+
 extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT {
     if allocator.is_null() {
         return E_INVALIDARG;
@@ -1366,6 +1442,31 @@ impl CopyLaps {
     }
 }
 
+/// A twin view of `dst` that a copy into `dst` does not reach by a copy of its
+/// own and takes at its next use instead (`crate::texture::seed_later`), for
+/// the log: the first 16, then every 4096th. `ours` and `theirs`: the host
+/// formats of `dst` and of the twin; `subresource`: the title's, if the copy
+/// is of a region. Called on the recording threads.
+#[cfg(windows)]
+fn twin_seeded(dst: This, twin: This, subresource: Option<u32>, ours: u32, theirs: u32) {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if n > 16 && n % 4096 != 0 {
+        return;
+    }
+    let address = crate::resource::texture_memory(dst).map_or(std::ptr::null(), |(at, _)| at);
+    tracing::info!(
+        n,
+        ?address,
+        ?dst,
+        ?twin,
+        ?subresource,
+        ours,
+        theirs,
+        "a copy into a texture is not made into a view placed over it (formats the host refuses a copy between, or fewer levels): the view takes the texture's levels at its next use"
+    );
+}
+
 extern "system" fn copy_resource(this: This, dst: This, src: This) {
     #[cfg(windows)]
     with_state(this, |_, state| state.wrote());
@@ -1424,25 +1525,34 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
             // SAFETY: an open list and live textures.
             unsafe { list.list.CopyResource(to, from) };
             // As for a region copy (`crate::resource::placed_twins`).
+            let dst_levels = crate::resource::texture_memory(dst).map_or(0, |(_, a)| {
+                // SAFETY: 56 bytes in the description's layout.
+                let words = unsafe { std::ptr::from_ref(&a).cast::<[u32; 14]>().read_unaligned() };
+                words[7] >> 16
+            });
             for (twin, twin_levels) in crate::resource::placed_twins(dst) {
                 // A whole copy only into a twin of as many levels and a format
-                // of the same family; others get region copies only.
-                let same = crate::resource::texture_memory(dst).zip(crate::resource::texture_memory(twin)).is_some_and(|((_, a), (_, b))| {
+                // the host copies between. The host takes no region copies
+                // across formats it refuses, nor into fewer levels; those
+                // take the destination's levels through a buffer at their
+                // next use.
+                let (ours, theirs) = crate::resource::texture_memory(dst).zip(crate::resource::texture_memory(twin)).map_or((0, 0), |((_, a), (_, b))| {
                     // SAFETY: 56 bytes in the description's layout each.
                     let (a, b) = unsafe {
                         (std::ptr::from_ref(&a).cast::<[u32; 14]>().read_unaligned(), std::ptr::from_ref(&b).cast::<[u32; 14]>().read_unaligned())
                     };
-                    a[7] >> 16 == twin_levels
-                        && crate::resource::family(crate::resource::pc_format(a[8])) == crate::resource::family(crate::resource::pc_format(b[8]))
+                    (crate::resource::pc_format(a[8]), crate::resource::pc_format(b[8]))
                 });
-                if !same {
+                if crate::resource::copy_formats_refused(ours, theirs) || twin_levels != dst_levels {
+                    twin_seeded(dst, twin, None, ours, theirs);
+                    crate::texture::seed_later(twin, dst);
                     continue;
                 }
                 if !crate::texture::host_wrote(twin as usize) {
                     crate::resource::want_level(twin, 0);
                 }
                 let Some(other) = crate::resource::host_resource(twin) else { continue };
-                crate::texture::host_written(twin);
+                crate::texture::host_written_view(twin);
                 crate::texture::host_write_listed(list, twin);
                 ensure_state(list, twin, COPY_DEST);
                 // SAFETY: an open list; live textures laid out alike.
@@ -1712,7 +1822,22 @@ extern "system" fn copy_texture_region(
                 crate::resource::want_level(twin, 0);
             }
             let Some(other) = crate::resource::host_resource(twin) else { continue };
-            crate::texture::host_written(twin);
+            // The host copies only between formats of one family (and the
+            // pairs it approves, `copy_formats_refused`): a twin of another
+            // block format of the same block size (a BC7 view over a BC3
+            // texture) is refused the copy, and with it the whole list at
+            // its close. It takes the destination's levels through a buffer
+            // at its next use instead, as a view placed after a copy does.
+            // SAFETY: plain queries of two live textures.
+            let (ours, theirs) = unsafe { (to.GetDesc().Format.0 as u32, other.GetDesc().Format.0 as u32) };
+            if crate::resource::copy_formats_refused(ours, theirs) {
+                twin_seeded(dst.resource, twin, Some(sub), ours, theirs);
+                crate::texture::seed_later(twin, dst.resource);
+                continue;
+            }
+            // (The twin lies at the destination's address: it is marked
+            // written without taking over the address's entry.)
+            crate::texture::host_written_view(twin);
             crate::texture::host_write_listed(list, twin);
             ensure_state(list, twin, COPY_DEST);
             let mut location = dst;
@@ -2091,7 +2216,6 @@ fn clear_uav(
 ) {
     #[cfg(windows)]
     {
-        use windows::Win32::Foundation::RECT;
         let Some(crate::descriptor::View::Unordered(viewed, _, desc)) =
             crate::descriptor::view(cpu)
         else {
@@ -2109,19 +2233,39 @@ fn clear_uav(
         } else {
             resource as usize
         };
-        let rects: Vec<RECT> = if count > 0 && !rects.is_null() {
-            // SAFETY: the title passes `count` rectangles, laid out as the host's.
-            unsafe { std::slice::from_raw_parts(rects.cast::<RECT>(), count as usize) }.to_vec()
-        } else {
-            Vec::new()
-        };
-        external(
-            this,
-            Box::new(move |list| clear_uav_on_host(list, resource as This, desc, values, &rects)),
-        );
+        // Written down as plain data where the list's calls are translated on
+        // threads of ours: the close autopsy can then translate it again
+        // (work of ours boxed with `external` cannot be).
+        if thin::put_clear_uav(this, resource as This, desc, values, count, rects) {
+            return;
+        }
+        external(this, clear_uav_work(resource, desc, values, count, rects));
     }
     #[cfg(not(windows))]
     let _ = (this, cpu, resource, values, count, rects);
+}
+
+/// The work of a clear of an unordered access view ([`clear_uav`]) at its place
+/// in a list's calls: run when the title calls it, or when the translation of
+/// what [`thin::put_clear_uav`] wrote down reaches it (and again by the close
+/// autopsy's).
+#[cfg(windows)]
+fn clear_uav_work(
+    resource: usize,
+    desc: Option<[u32; 10]>,
+    values: ClearValues,
+    count: u32,
+    rects: *const Rect,
+) -> External {
+    use windows::Win32::Foundation::RECT;
+    let rects: Vec<RECT> = if count > 0 && !rects.is_null() {
+        // SAFETY: `count` rectangles, laid out as the host's: the title's, or
+        // the words of the stream that hold them.
+        unsafe { std::slice::from_raw_parts(rects.cast::<RECT>(), count as usize) }.to_vec()
+    } else {
+        Vec::new()
+    };
+    Box::new(move |list| clear_uav_on_host(list, resource as This, desc, values, &rects))
 }
 
 /// The views clears take: a ring of slots in a shader-visible heap and the

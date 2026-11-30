@@ -312,9 +312,9 @@ const ITEMS: &[Item] = &[
     // The same builder, with the title's seven calls of it through `victory_hle::modules::bvh_builder`: before each is
     // recorded, every structure's and scratch memory's length (the library's own prebuild size), the slot a build stores
     // its compacted size at and a copy's length by its mode are handed to this side. The structures are still built and
-    // walked by the title's translated programs, in place in the layer's copies on the card. Still untested: no run of
-    // fifteen minutes or at 21:9 or 32:9 yet (docs/fork-ray-tracing.md, "The native path").
-    Item { var: "VICTORY_RT_NATIVE", label: "RAY TRACING NATIVE (UNTESTED)", values: UNSET_ON, live: false },
+    // walked by the title's translated programs, in place in the layer's copies on the card
+    // (docs/fork-ray-tracing.md, "The native path").
+    Item { var: "VICTORY_RT_NATIVE", label: "RAY TRACING NATIVE", values: UNSET_ON, live: false },
     // The title's walks asking the card's ray tracing cores (`crate::rt`, VICTORY_RT_HW): DXR structures built from the
     // title's own builder calls, and the walks it recognises bounded by an inline trace of them first. Needs RAY TRACING
     // NATIVE on and a card of ray tracing tier 1.1; without either the walks stay emulated. CHECK traces as BOUND ONLY does
@@ -333,9 +333,16 @@ const ITEMS: &[Item] = &[
     // The native modes' trace using the walk's own instance mask where one is recognised (`crate::rt`,
     // VICTORY_RT_HW_MASK). Only read in the native modes; unset, every instance is presented.
     Item { var: "VICTORY_RT_HW_MASK", label: "RAY TRACING NATIVE: WALK MASK", values: UNSET_ON, live: false },
+    // The native modes finding the title's instance node of a candidate by a table of places made on the
+    // card (`crate::rt`, VICTORY_RT_HW_PLACES). Only read in the native modes; unset is on in native and check
+    // native, off in native card (which commits the card's triangle); "1" turns it on in all three, "0" off, which finds it by the
+    // candidate's index.
+    Item { var: "VICTORY_RT_HW_PLACES", label: "RAY TRACING NATIVE: INSTANCE PLACES", values: &[("", "DEFAULT"), ("1", "ON"), ("0", "OFF")], live: false },
     // Reflex by itself (`streamline::reflex`): its sleep and the frame's own markers. Needs DLSS or frame
     // generation on, which load Streamline.
     Item { var: "VICTORY_REFLEX", label: "REFLEX", values: &[("", "OFF"), ("on", "ON"), ("boost", "ON + BOOST")], live: false },
+    // On unless "0": Reflex's sleep at the frame origin wait of a frame with no simulation to take (`streamline::frame_begins`).
+    Item { var: "VICTORY_REFLEX_ORIGIN_SLEEP", label: "REFLEX SLEEP AT FRAME START", values: &[("", "ON"), ("0", "OFF")], live: false },
     // On unless "0": a file saved by an earlier version holds an empty value (its OFF) or "1",
     // and both start it on, so nobody keeps it off from before by accident (2026-11-27).
     Item { var: "VICTORY_WATER_LIGHT", label: "WATER LIGHT", values: &[("", "ON"), ("0", "OFF")], live: false },
@@ -629,20 +636,30 @@ fn about_item(var: &str) -> [&'static str; 3] {
             "FOR GO TO THE CARD. NEEDS RAY TRACING NATIVE ON. NATIVE",
             "LETS THE CARD DRIVE THEM. THE CHECK MODES ARE SLOW.",
         ],
+        "VICTORY_RT_HW_PLACES" => [
+            "THE NATIVE MODES FIND THE INSTANCE OF A HIT BY A TABLE MADE",
+            "ON THE CARD. ON BY DEFAULT IN NATIVE AND CHECK NATIVE.",
+            "NATIVE CARD NEEDS IT SET TO 1. OFF ONLY TO COMPARE.",
+        ],
         "VICTORY_RT_HW_MASK" => [
             "THE NATIVE MODES SKIP THE INSTANCES THE WALK ITSELF WOULD",
-            "SKIP BY ITS MASK. NEEDS A NATIVE HARDWARE MODE. IF CHECK",
-            "NATIVE COUNTS A MASK WRONG, LEAVE IT OFF.",
+            "SKIP BY ITS MASK. NEEDS A NATIVE MODE. OFF BY DEFAULT: IT",
+            "MEASURED NO FASTER. CHECK NATIVE COUNTS MASK WRONG ONLY ON.",
         ],
         "VICTORY_RT_NATIVE" => [
             "RAY TRACING BUILT AND WALKED ON THE CARD AS THE GAME ASKS.",
             "ON: MORE LIGHT AND REFLECTIONS, A LOWER FRAME RATE.",
-            "UNTESTED IN LONG RUNS AND ON WIDE PICTURES.",
+            "THE RTX CORES TRACE THE RAYS IN THE NATIVE MODES BELOW.",
         ],
         "VICTORY_REFLEX" => [
             "NVIDIA REFLEX: LESS DELAY BETWEEN YOUR INPUT AND THE",
             "PICTURE. BOOST KEEPS THE CARD CLOCKED UP. NEEDS DLSS OR",
             "FRAME GENERATION ON.",
+        ],
+        "VICTORY_REFLEX_ORIGIN_SLEEP" => [
+            "THE REFLEX WAIT BEFORE A FRAME THAT TAKES NO INPUT. OFF: THE",
+            "FRAME STARTS AT ONCE. THE MARKERS STAY AND NOTHING DRAWN",
+            "CHANGES. NEEDS REFLEX ON.",
         ],
         "VICTORY_BAKE_TEXTURES_MS" => [
             "BEFORE THE GAME BAKES A PICTURE OF ITS OWN, ON BRINGS",
@@ -810,21 +827,24 @@ pub(crate) fn warmup_notice(seconds: u64) -> Vec<String> {
 /// (`std::process::Command` always hands its child this process's standard handles: the restarted
 /// launcher then wrote into the old launcher's pipe and log, not its own window, and kept the old
 /// launcher waiting on that pipe.)
-fn new_console(command_line: &str, cwd: Option<&std::ffi::OsStr>) -> std::io::Result<()> {
+fn new_console(application: &std::path::Path, command_line: &str, cwd: Option<&std::ffi::OsStr>) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW};
     let mut line: Vec<u16> = command_line.encode_utf16().chain(Some(0)).collect();
+    // The program by its full path: with a name given, CreateProcessW does not search for it
+    // (a NULL name searched this program's own folder first).
+    let application: Vec<u16> = application.as_os_str().encode_wide().chain(Some(0)).collect();
     let cwd = cwd.map(|p| p.encode_wide().chain(Some(0)).collect::<Vec<_>>());
     // SAFETY: plain structs, zero is their empty value.
     let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
     startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
     let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: `line` is a writable, terminated UTF-16 string; no handles inherited; this
-    // process's environment. The optional directory stays alive through the call.
+    // process's environment. The program name and the optional directory stay alive through the call.
     let made = unsafe {
         CreateProcessW(
-            std::ptr::null(),
+            application.as_ptr(),
             line.as_mut_ptr(),
             std::ptr::null(),
             std::ptr::null(),
@@ -1171,7 +1191,10 @@ impl Menu {
             .iter()
             .map(|i| {
                 let v = get(i.var);
-                if i.var == "VICTORY_VEHICLE_AUTO_CENTER" && v != "1" {
+                // The in-between build saved OFF as "0"; unset is OFF now, so show it as unset.
+                if (i.var == "VICTORY_VEHICLE_AUTO_CENTER" && v != "1")
+                    || (i.var == "VICTORY_RT_HW_MASK" && v == "0")
+                {
                     String::new()
                 } else {
                     v
@@ -1566,15 +1589,22 @@ impl Menu {
         // preload is `--preload`, the script's `-Preload`: the script's flag given to victory.exe
         // was refused, and the window closed before it could be read, 2026-11-27). A launcher that
         // fails keeps its window until Enter.
+        // Windows PowerShell by its full path, never by a bare name searched for beside this exe.
+        let Some(powershell) = crate::streamline::windows_powershell() else {
+            tracing::warn!("settings menu: Windows PowerShell is not at System32\\WindowsPowerShell\\v1.0\\powershell.exe; not restarting");
+            self.note = "SAVED, BUT WINDOWS POWERSHELL IS MISSING: START AGAIN YOURSELF".to_owned();
+            return;
+        };
         let command = format!(
             "Start-Sleep 3; {}& {play} {args}; if ($LASTEXITCODE) {{ Read-Host 'The start failed (see above). Press Enter to close this window' }}",
             then.switch()
         );
         let shell = format!(
-            "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"{}\"",
+            "\"{}\" -NoProfile -ExecutionPolicy Bypass -Command \"{}\"",
+            powershell.display(),
             command.replace('"', "\\\"")
         );
-        match new_console(&shell, cwd.as_deref()) {
+        match new_console(&powershell, &shell, cwd.as_deref()) {
             Ok(()) => {
                 tracing::info!(command, ?then, "settings menu: restarting");
                 // Ended at once: std::process::exit runs the DLLs' unloading, which with
@@ -2149,6 +2179,18 @@ mod binds {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The restart start names its program: a Windows PowerShell by its full path, and the
+    /// application name given to `CreateProcessW` is not NULL (a NULL one searches the exe's
+    /// own folder first for the name on the command line).
+    #[test]
+    fn the_restart_names_its_program() {
+        let src = include_str!("menu.rs");
+        let bare = ["\"power", "shell.exe -NoProfile"].concat();
+        assert!(!src.contains(&bare), "a bare powershell.exe command line is back");
+        let from = src.find("fn new_console(").expect("new_console");
+        assert!(src[from..from + 1500].contains("application.as_ptr()"));
+    }
     use crate::keybinds::control as bind;
 
     /// The tests that change where the settings file is

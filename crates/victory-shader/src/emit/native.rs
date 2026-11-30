@@ -36,11 +36,11 @@
 
 use super::guide::{HitOf, Resolved};
 use super::{
-    Bin, HardwareCheck, HardwareGuide, HardwareMade, HardwareNative, Lower, NodeAt, Query,
+    Bin, Floor, HardwareCheck, HardwareGuide, HardwareMade, HardwareNative, Lower, NodeAt, Query,
     QueryVector, Ray, RayDesc, Shape, Term, UNASSISTED, V, flags, pred, rt_count,
 };
 use crate::bvh;
-use crate::emit::shader::{RT_SEAL_AT, candidate, ray_flags};
+use crate::emit::shader::{RT_PLACES_AT, RT_SEAL_AT, candidate, ray_flags};
 use crate::resource::Site;
 
 #[cfg(test)]
@@ -59,6 +59,41 @@ pub(in crate::emit) fn seal_at() -> u32 {
     }
     RT_SEAL_AT
 }
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`places_at`], for its thread only: the byte of the
+    /// leaves' view the table of places begins at.
+    pub(in crate::emit) static TEST_PLACES_AT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The byte of the leaf tables' buffer the tables of places begin at
+/// ([`RT_PLACES_AT`]), or a test's choice ([`TEST_PLACES_AT`]).
+pub(in crate::emit) fn places_at() -> u32 {
+    #[cfg(test)]
+    if let Some(at) = TEST_PLACES_AT.get() {
+        return at;
+    }
+    RT_PLACES_AT
+}
+
+/// The counts a lane walk left to the title's own walk at its first step is
+/// told by, `nat_advance`'s reason 1 to 13 in order (reason 0 is none).
+const OWN_COUNTS: [u32; 13] = [
+    rt_count::OWN_PROCEDURAL,
+    rt_count::OWN_UNMAPPED,
+    rt_count::OWN_NAMED_LOW,
+    rt_count::OWN_NAMED_OTHER,
+    rt_count::OWN_NAMED_NONE,
+    rt_count::OWN_PLACE_EMPTY,
+    rt_count::OWN_PLACE_CONFLICT,
+    rt_count::OWN_ROOT,
+    rt_count::OWN_NO_TABLE,
+    rt_count::OWN_ENTRY_OUT,
+    rt_count::OWN_NO_ENTRY,
+    rt_count::OWN_NOT_ELEMENT,
+    rt_count::OWN_OTHER_LEAF,
+];
 
 #[cfg(test)]
 thread_local! {
@@ -82,6 +117,25 @@ pub(super) struct Native {
     pub(super) card: bool,
     /// `check-native`: the counts.
     pub(super) check: Option<HardwareCheck>,
+    /// `VICTORY_RT_HW_PLACES`: the resolve finds the title's instance node by
+    /// the table of places ([`super::RAY_QUERY_PLACES`]).
+    pub(super) places: bool,
+    /// The diagnostic floor the host asked for (`VICTORY_RT_HW_OWN_DONE`,
+    /// `VICTORY_RT_HW_FLOOR_TRACE`, `VICTORY_RT_HW_FLOOR_MISS`): a wrong picture.
+    pub(super) floor: Floor,
+}
+
+/// What [`Lower::nat_advance`] hands back, in the block it ends in.
+pub(super) struct Advance {
+    /// 0: no candidate, 1: a candidate resolved to a leaf, 2: an anomaly.
+    pub(super) outcome: V,
+    /// The candidate's instance index (-1 for the first and the last).
+    pub(super) index: V,
+    /// `check-native`: which link failed, 0 none, then [`OWN_COUNTS`] in order.
+    pub(super) reason: Option<V>,
+    /// `check-native`: the index is at or past the header's instance count, with
+    /// the table's entry empty.
+    pub(super) past: Option<V>,
 }
 
 impl<'a> Lower<'a> {
@@ -106,6 +160,8 @@ impl<'a> Lower<'a> {
             made,
             card: hw.card,
             check: made.check,
+            places: hw.places,
+            floor: hw.floor,
         })
     }
 
@@ -172,17 +228,17 @@ impl<'a> Lower<'a> {
     }
 
     /// `a & b` of two booleans, in `block`.
-    fn nat_and(&mut self, block: usize, a: V, b: V) -> V {
+    pub(super) fn nat_and(&mut self, block: usize, a: V, b: V) -> V {
         self.s.m.bin(block, Bin::And, a, b)
     }
 
     /// `a | b` of two booleans, in `block`.
-    fn nat_or(&mut self, block: usize, a: V, b: V) -> V {
+    pub(super) fn nat_or(&mut self, block: usize, a: V, b: V) -> V {
         self.s.m.bin(block, Bin::Or, a, b)
     }
 
     /// `!a` of a boolean, in `block`.
-    fn nat_not(&mut self, block: usize, a: V) -> V {
+    pub(super) fn nat_not(&mut self, block: usize, a: V) -> V {
         let on = self.s.m.bool(true);
         self.s.m.bin(block, Bin::Xor, a, on)
     }
@@ -287,7 +343,20 @@ impl<'a> Lower<'a> {
                 let is = self.nat_is(c, state, s);
                 rounds = self.nat_or(c, rounds, is);
             }
-            self.hw_count(check, &[(rt_count::ROUNDS, rounds)]);
+            let mut counts = vec![(rt_count::ROUNDS, rounds)];
+            // (the title's own walk after the driven one committed nearer than the
+            // extent it began with: once a walk, then the mark is taken back)
+            if let Some(after) = w.n.after {
+                let is_after = self.nat_is(c, state, bvh::NAT_AFTER);
+                let was = self.s.m.load(c, after);
+                let nearer = self.s.m.cmp(c, pred::OLT, ray.extent, was);
+                let late = self.nat_and(c, is_after, nearer);
+                let gone = self.s.m.f32(f32::NEG_INFINITY.to_bits());
+                let kept = self.s.m.select(c, late, gone, was);
+                self.s.m.store(c, after, kept);
+                counts.push((rt_count::LATE_COMMIT, late));
+            }
+            self.hw_count(check, &counts);
         }
         let entry = self.cur;
         self.s
@@ -338,6 +407,9 @@ impl<'a> Lower<'a> {
         let index = self.s.m.bin(trace, Bin::Add, w.made.views, k);
         let structure = self.s.structure_handle(trace, index, true);
         self.cur = trace;
+        // (a floor: no candidate is ever handed to the title, so the walk
+        // ends here and none of the steps below is reached from the trace)
+        let floored = matches!(w.floor, Floor::Trace | Floor::Miss);
         let mask = self.nat_mask(site);
         let (no_flags, at_origin) = (self.s.m.i32(ray_flags::NONE), self.s.m.f32(0));
         let desc = RayDesc {
@@ -346,14 +418,45 @@ impl<'a> Lower<'a> {
             direction: ray.direction,
             t_max: ray.extent,
         };
-        self.s
-            .trace_ray_inline(trace, w.n.query, structure, no_flags, mask, &desc);
+        // Miss: no trace at all. Trace: the opaque query (the host's shared
+        // one, FORCE_OPAQUE) walks to the end and its status is read; a lane
+        // whose status is 3 (none ever is) goes to the title's own test, which
+        // keeps the compiler from dropping a trace whose result is unused.
+        let floor_own = match w.floor {
+            Floor::Trace => {
+                self.s.trace_ray_inline(trace, w.made.query, structure, no_flags, mask, &desc);
+                let (walk, finished) = (self.s.m.new_block(), self.s.m.new_block());
+                self.s.m.terminate(trace, Term::Br(walk));
+                let more = self.s.proceed(walk, w.made.query);
+                self.s.m.terminate(walk, Term::CondBr(more, walk, finished));
+                let status = self.s.query(finished, w.made.query, Query::CommittedStatus);
+                let odd = self.s.m.i32(3);
+                let own_now = self.s.m.cmp(finished, pred::EQ, status, odd);
+                let (own_state, done_state) = (self.s.m.i32(bvh::NAT_OWN), self.s.m.i32(bvh::NAT_DONE));
+                let state_now = self.s.m.select(finished, own_now, own_state, done_state);
+                self.s.m.store(finished, w.n.state, state_now);
+                self.cur = finished;
+                Some(own_now)
+            }
+            Floor::Miss => {
+                let done_state = self.s.m.i32(bvh::NAT_DONE);
+                self.s.m.store(trace, w.n.state, done_state);
+                Some(self.s.m.bool(false))
+            }
+            Floor::None | Floor::OwnDone => {
+                self.s
+                    .trace_ray_inline(trace, w.n.query, structure, no_flags, mask, &desc);
+                None
+            }
+        };
         if let Some(check) = w.check {
             let traced = self.s.m.bool(true);
             self.hw_count(check, &[(rt_count::NATIVE, traced)]);
         }
         let trace_end = self.cur;
-        self.s.m.terminate(trace_end, Term::Br(step));
+        self.s
+            .m
+            .terminate(trace_end, Term::Br(if floored { decided } else { step }));
 
         // The walk is on: where the node is against the roots the lane kept,
         // and which state it is in.
@@ -391,20 +494,33 @@ impl<'a> Lower<'a> {
         let known = self.nat_or(quiet, handing, done);
         let known = self.nat_or(quiet, known, own_walk);
         let strayed = self.nat_not(quiet, known);
-        let q_own = self.nat_or(quiet, own_walk, strayed);
-        let q_own = self.nat_or(quiet, q_own, resume);
+        // (own done: a stray lane is done, not the title's own)
+        let own_done = w.floor == Floor::OwnDone;
+        let q_own = if own_done {
+            own_walk
+        } else {
+            let q_own = self.nat_or(quiet, own_walk, strayed);
+            self.nat_or(quiet, q_own, resume)
+        };
+        let stray_state = if own_done { bvh::NAT_DONE } else { bvh::NAT_OWN };
         // (the next state: later rows win, as `hw_guided_boxes`' loop does)
         let mut next = state;
         for (holds, then) in [
             (give_instance, bvh::NAT_ENTER),
             (give_leaf, bvh::NAT_LEAF),
             (resume, bvh::NAT_AFTER),
-            (strayed, bvh::NAT_OWN),
+            (strayed, stray_state),
         ] {
             let then = self.s.m.i32(then);
             next = self.s.m.select(quiet, holds, then, next);
         }
         self.s.m.store(quiet, w.n.state, next);
+        // (check native: the extent the title's own walk begins with)
+        if let Some(after) = w.n.after {
+            let was = self.s.m.load(quiet, after);
+            let kept = self.s.m.select(quiet, resume, ray.extent, was);
+            self.s.m.store(quiet, after, kept);
+        }
         let (waiting, inside) = (
             self.s.m.load(quiet, w.n.index),
             self.s.m.load(quiet, w.n.cur),
@@ -437,7 +553,9 @@ impl<'a> Lower<'a> {
                 (rt_count::ENTERED, give_leaf),
                 (rt_count::LEAF_GIVEN, give_leaf),
                 (rt_count::NAT_OWN, strayed),
+                (rt_count::OWN_STRAY, strayed),
             ];
+            self.nat_offer_counts(quiet, w, give_instance, &mut counts);
             if let Some(hidden) = w.n.hidden {
                 // (the title entered an instance the recognised mask would have
                 // hidden from the trace: the mask is wrong, and stays off)
@@ -466,13 +584,18 @@ impl<'a> Lower<'a> {
         let skipped = self.s.m.select(ask, declined, waiting, skipped);
         self.s.m.store(ask, w.n.skip, skipped);
         if let Some(check) = w.check {
-            self.hw_count(
-                check,
-                &[
-                    (rt_count::COMMITS, arrived),
-                    (rt_count::DECLINED_INSTANCE, declined),
-                ],
-            );
+            let mut counts = vec![
+                (rt_count::COMMITS, arrived),
+                (rt_count::DECLINED_INSTANCE, declined),
+            ];
+            // (a decline of an instance the recognised mask would have hidden)
+            if let Some(hidden) = w.n.hidden {
+                let was = self.s.m.load(ask, hidden);
+                let set = self.nat_is(ask, was, 1);
+                let hid = self.nat_and(ask, declined, set);
+                counts.push((rt_count::DECLINED_HIDDEN, hid));
+            }
+            self.hw_count(check, &counts);
         }
         let ask_end = self.cur;
         self.s
@@ -487,16 +610,25 @@ impl<'a> Lower<'a> {
         let p_root = self.s.m.phi(step, i1);
         let p_back = self.s.m.phi(step, i1);
         let (yes, no) = (self.s.m.bool(true), self.s.m.bool(false));
-        self.s.m.set_phi(
-            p_root,
-            vec![(yes, trace_end), (at_root, ask_end), (at_root, commit)],
-        );
-        self.s.m.set_phi(
-            p_back,
-            vec![(no, trace_end), (back, ask_end), (back, commit)],
-        );
+        // (a floor's trace ends the walk and does not come here)
+        let mut from_root = vec![(at_root, ask_end), (at_root, commit)];
+        let mut from_back = vec![(back, ask_end), (back, commit)];
+        if !floored {
+            from_root.insert(0, (yes, trace_end));
+            from_back.insert(0, (no, trace_end));
+        }
+        self.s.m.set_phi(p_root, from_root);
+        self.s.m.set_phi(p_back, from_back);
+        // (check native: whether this step is the walk's first, after the trace)
+        let p_trace = checking.then(|| {
+            let phi = self.s.m.phi(step, i1);
+            self.s
+                .m
+                .set_phi(phi, vec![(yes, trace_end), (no, ask_end), (no, commit)]);
+            phi
+        });
         self.cur = step;
-        let (outcome, candidate_index) = self.nat_advance(w, site);
+        let Advance { outcome, index: candidate_index, reason, past } = self.nat_advance(w, site);
         let s = self.cur;
         let found = self.nat_is(s, outcome, 1);
         let nothing = self.nat_is(s, outcome, 0);
@@ -517,8 +649,15 @@ impl<'a> Lower<'a> {
         } else {
             self.s.m.bool(false)
         };
+        // (check native: a candidate found at any step of this walk, for the
+        // hits of the title's that follow the card's miss)
+        if let Some(had) = w.n.had {
+            let (one, was) = (self.s.m.i32(1), self.s.m.load(s, had));
+            let had_now = self.s.m.select(s, found, one, was);
+            self.s.m.store(s, had, had_now);
+        }
         let stray = self.nat_and(s, anomaly, p_root);
-        let a_own = self.nat_or(s, stray, resume);
+        let a_own = if own_done { resume } else { self.nat_or(s, stray, resume) };
         // (a candidate of another instance met at the bottom level's root
         // leaves the state at TOP: the title goes back to the top level)
         let mut next = self.s.m.i32(bvh::NAT_TOP);
@@ -527,12 +666,18 @@ impl<'a> Lower<'a> {
             (give_leaf, bvh::NAT_LEAF),
             (nothing, bvh::NAT_DONE),
             (resume, bvh::NAT_AFTER),
-            (anomaly, bvh::NAT_OWN),
+            (anomaly, stray_state),
         ] {
             let then = self.s.m.i32(then);
             next = self.s.m.select(s, holds, then, next);
         }
         self.s.m.store(s, w.n.state, next);
+        // (check native: the extent the title's own walk begins with)
+        if let Some(after) = w.n.after {
+            let was = self.s.m.load(s, after);
+            let kept = self.s.m.select(s, resume, ray.extent, was);
+            self.s.m.store(s, after, kept);
+        }
         let was = self.s.m.load(s, w.kept.extent);
         let extent = self.s.m.select(s, give_leaf, ray.extent, was);
         self.s.m.store(s, w.kept.extent, extent);
@@ -548,14 +693,45 @@ impl<'a> Lower<'a> {
         let a_first = self.s.m.select(s, give_instance, instance, a_first);
         let a_second = self.s.m.select(s, give_leaf, bottom_pointer, none);
         let a_second = self.s.m.select(s, give_instance, root_pointer, a_second);
-        if let Some(check) = w.check {
-            self.hw_count(
-                check,
-                &[
-                    (rt_count::LEAF_GIVEN, give_leaf),
-                    (rt_count::NAT_OWN, anomaly),
-                ],
-            );
+        if let (Some(check), Some(p_trace), Some(reason)) = (w.check, p_trace, reason) {
+            // A lane that left the walk at this step: at a later step, or at the
+            // first one, where `nat_advance`'s reason says which link failed
+            // (1 to 11, `OWN_COUNTS`). Exclusive: one count
+            // for each lane walk left, so they add up to NAT_OWN.
+            let later = self.nat_not(s, p_trace);
+            let later = self.nat_and(s, anomaly, later);
+            let first = self.nat_and(s, anomaly, p_trace);
+            let mut counts = vec![
+                (rt_count::LEAF_GIVEN, give_leaf),
+                (rt_count::NAT_OWN, anomaly),
+                (rt_count::OWN_LATER, later),
+            ];
+            for (n, count) in OWN_COUNTS.into_iter().enumerate() {
+                let is = self.nat_is(s, reason, n as u32 + 1);
+                // (a later step: the same cause, apart)
+                let again = self.nat_and(s, later, is);
+                counts.push((rt_count::OWN_LATER_BY + n as u32, again));
+                let is = self.nat_and(s, first, is);
+                counts.push((count, is));
+                // (an empty place, the index past the header's count; the rehydrated
+                // mark of the bottom level of a candidate with no entry)
+                if count == rt_count::OWN_PLACE_EMPTY
+                    && let Some(past) = past
+                {
+                    let beyond = self.nat_and(s, is, past);
+                    counts.push((rt_count::PLACE_EMPTY_PAST, beyond));
+                }
+                if count == rt_count::OWN_NO_ENTRY
+                    && let Some(var) = w.n.statics
+                {
+                    let mark = self.s.m.load(s, var);
+                    let mark = self.nat_is(s, mark, 1);
+                    let marked = self.nat_and(s, is, mark);
+                    counts.push((rt_count::OWN_NO_ENTRY_STATIC, marked));
+                }
+            }
+            self.nat_offer_counts(s, w, give_instance, &mut counts);
+            self.hw_count(check, &counts);
         }
         let step_end = self.cur;
         self.s.m.terminate(step_end, Term::Br(decided));
@@ -563,22 +739,23 @@ impl<'a> Lower<'a> {
         // The three ways meet: what the test answers, and whether the title's
         // own box test answers it instead.
         let (i32t, i1t) = (self.s.t.i32, self.s.t.i1);
-        let first = self.s.m.phi(decided, i32t);
-        self.s.m.set_phi(
-            first,
-            vec![(none, lost), (q_first, quiet_end), (a_first, step_end)],
-        );
-        let second = self.s.m.phi(decided, i32t);
-        self.s.m.set_phi(
-            second,
-            vec![(none, lost), (q_second, quiet_end), (a_second, step_end)],
-        );
-        let own = self.s.m.phi(decided, i1t);
+        let mut firsts = vec![(none, lost), (q_first, quiet_end), (a_first, step_end)];
+        let mut seconds = vec![(none, lost), (q_second, quiet_end), (a_second, step_end)];
         let yes = self.s.m.bool(true);
-        self.s.m.set_phi(
-            own,
-            vec![(yes, lost), (q_own, quiet_end), (a_own, step_end)],
-        );
+        let mut owns = vec![(yes, lost), (q_own, quiet_end), (a_own, step_end)];
+        // (a floor's trace answers four NONE itself, and the title's own test
+        // only where its status was the one that never comes)
+        if let Some(floor_own) = floor_own {
+            firsts.push((none, trace_end));
+            seconds.push((none, trace_end));
+            owns.push((floor_own, trace_end));
+        }
+        let first = self.s.m.phi(decided, i32t);
+        self.s.m.set_phi(first, firsts);
+        let second = self.s.m.phi(decided, i32t);
+        self.s.m.set_phi(second, seconds);
+        let own = self.s.m.phi(decided, i1t);
+        self.s.m.set_phi(own, owns);
         self.s.m.terminate(decided, Term::CondBr(own, walked, told));
         self.s.m.terminate(told, Term::Br(join));
         // The title's own box test from the origin, once.
@@ -599,6 +776,29 @@ impl<'a> Lower<'a> {
         out
     }
 
+    /// `check-native`, in `block`: the counts of the instance a walk offers to
+    /// the title (`give`, at the step that found it or a later quiet one), from
+    /// the flags `nat_advance` kept for the candidate: `ID_OFF` where the node's
+    /// id is not the candidate's, and with places `PLACE_MOVED` where the node
+    /// is not at the candidate's own index (a part of entered + declined).
+    fn nat_offer_counts(&mut self, block: usize, w: Native, give: V, counts: &mut Vec<(u32, V)>) {
+        let Some(var) = w.n.offer else {
+            return;
+        };
+        let (flags, zero) = (self.s.m.load(block, var), self.s.m.i32(0));
+        let mut bits = vec![(rt_count::ID_OFF, 2)];
+        if w.places {
+            bits.push((rt_count::PLACE_MOVED, 1));
+        }
+        for (count, bit) in bits {
+            let bit = self.s.m.i32(bit);
+            let set = self.s.m.bin(block, Bin::And, flags, bit);
+            let set = self.s.m.cmp(block, pred::NE, set, zero);
+            let offered = self.nat_and(block, give, set);
+            counts.push((count, offered));
+        }
+    }
+
     /// The card's next candidate for a driven walk, from the current block:
     /// `Proceed` in a loop that passes over the candidates of the instance the
     /// title declined and resolves the first other one to the title's instance,
@@ -608,8 +808,20 @@ impl<'a> Lower<'a> {
     /// candidate, 1: a candidate resolved to a leaf, 2: an anomaly, a
     /// procedural candidate or one that does not resolve) and the candidate's
     /// instance index (-1 for the first and the last). `Proceed`'s result is
-    /// only ever a branch condition (`Shader::proceed`).
-    pub(super) fn nat_advance(&mut self, w: Native, site: Site) -> (V, V) {
+    /// only ever a branch condition (`Shader::proceed`). In `check-native` a
+    /// third value says, for an anomaly, which link failed: 0 none, 1 a
+    /// procedural candidate, then the first that held of the resolve's
+    /// ([`Resolved::why`]): 2 a page with no copy, 3 the node names the index
+    /// in its low 16 bits only, 4 it names another instance, 5 it names none,
+    /// 6 the table's place is empty, 7 it holds the conflict value, 8 not at
+    /// the root, 9 no table, 10 outside the table's prefix, 11 no entry, 12 not
+    /// an element, 13 another leaf (the codes after 1 are [`OWN_COUNTS`] less
+    /// one). `past` is [`Resolved::past`]. A candidate that resolved also leaves
+    /// its bottom level's rehydrated mark in `walk_nat_static` and, in
+    /// `check-native`, the flags of its offer (bit 0: the node found at a place other
+    /// than its own index, bit 1: its id not the candidate's, bit 2: its bottom
+    /// level is framed, header dword 15 negative) in `walk_nat_offer`.
+    pub(super) fn nat_advance(&mut self, w: Native, site: Site) -> Advance {
         let q = w.n.query;
         let (step, cand, tri, resolve, out) = (
             self.s.m.new_block(),
@@ -636,6 +848,8 @@ impl<'a> Lower<'a> {
         self.s.m.terminate(tri, Term::CondBr(passed, step, resolve));
         // The candidate against the title's own structure.
         self.cur = resolve;
+        // (with places, the top-level slot the trace stored: the table's row)
+        let places = w.places.then(|| self.s.m.load(resolve, w.made.slot));
         let at = [
             self.s.m.load(resolve, w.n.head[0]),
             self.s.m.load(resolve, w.n.head[1]),
@@ -651,8 +865,14 @@ impl<'a> Lower<'a> {
             bottom_pointer,
             leaf,
             triangle,
+            why,
+            moved,
+            past,
+            id_off,
+            rehydrated,
+            framed,
             ..
-        } = self.hw_resolve(w.kept, q, at, None, HitOf::Candidate, true);
+        } = self.hw_resolve(w.kept, q, at, None, HitOf::Candidate, true, w.check.is_some(), places);
         // `check-native` with the mask asked for: whether the recognised mask
         // would have hidden this instance from the trace, from the mask byte
         // of its node (dword 12, bits 31:24) read through title memory as the
@@ -693,8 +913,43 @@ impl<'a> Lower<'a> {
             self.s.m.store(e, w.n.tri[1], triangle[1]);
         }
         self.s.m.store(e, w.n.index, index);
+        // (check native: whether this candidate's bottom level is a rehydrated static)
+        if let (Some(var), Some(mark)) = (w.n.statics, rehydrated) {
+            let (yes, no) = (self.s.m.i32(1), self.s.m.i32(0));
+            let mark = self.s.m.select(e, mark, yes, no);
+            self.s.m.store(e, var, mark);
+        }
+        // (check native: the offer's flags, for the counts where it is handed)
+        if let Some(var) = w.n.offer {
+            let (zero, one, two) = (self.s.m.i32(0), self.s.m.i32(1), self.s.m.i32(2));
+            let mut bits = zero;
+            if let Some(moved) = moved {
+                bits = self.s.m.select(e, moved, one, bits);
+            }
+            if let Some(id_off) = id_off {
+                let with = self.s.m.bin(e, Bin::Or, bits, two);
+                bits = self.s.m.select(e, id_off, with, bits);
+            }
+            // (bit 2: the bottom level is framed, so the title's object ray is not the card's)
+            if let Some(framed) = framed {
+                let four = self.s.m.i32(4);
+                let with = self.s.m.bin(e, Bin::Or, bits, four);
+                bits = self.s.m.select(e, framed, with, bits);
+            }
+            self.s.m.store(e, var, bits);
+        }
         let (one, two) = (self.s.m.i32(1), self.s.m.i32(2));
         let got = self.s.m.select(e, ok, one, two);
+        // (the first link that failed, the earliest check winning: the
+        // selects run from the last to the first)
+        let code = why.map(|why| {
+            let mut code = self.s.m.i32(0);
+            for (n, fails) in why.into_iter().enumerate().rev() {
+                let n = self.s.m.i32(n as u32 + 2);
+                code = self.s.m.select(e, fails, n, code);
+            }
+            code
+        });
         self.s.m.terminate(e, Term::Br(out));
         // The loop's ways out: no candidate, an anomaly, a candidate.
         let (zero, minus) = (self.s.m.i32(0), self.s.m.i32(u32::MAX));
@@ -708,8 +963,122 @@ impl<'a> Lower<'a> {
             candidate_index,
             vec![(minus, step), (minus, cand), (index, e)],
         );
+        let reason = code.map(|code| {
+            let (none, procedural) = (self.s.m.i32(0), self.s.m.i32(1));
+            let reason = self.s.m.phi(out, i32t);
+            self.s
+                .m
+                .set_phi(reason, vec![(none, step), (procedural, cand), (code, e)]);
+            reason
+        });
+        // (only the check program reads them)
+        let flagged = |l: &mut Self, flag: Option<V>| {
+            flag.filter(|_| w.check.is_some()).map(|flag| {
+                let (i1, never) = (l.s.t.i1, l.s.m.bool(false));
+                let phi = l.s.m.phi(out, i1);
+                l.s.m.set_phi(phi, vec![(never, step), (never, cand), (flag, e)]);
+                phi
+            })
+        };
+        let past = flagged(self, past);
         self.cur = out;
-        (outcome, candidate_index)
+        Advance { outcome, index: candidate_index, reason, past }
+    }
+
+    /// Check native, in the current block of a triangle test (`own`, the
+    /// title's four result dwords): for the lanes whose test is of the
+    /// triangle the card presented (`handed`), whether the title's distance
+    /// ([`bvh::hit_t_off`]), barycentrics ([`bvh::uv_off`]) and face
+    /// ([`bvh::facing_off`]) are off the card's, with the float operations of
+    /// `hw_guided_triangle`. The card's values are the candidate's: no
+    /// `Proceed` runs between a hand-over and the tests of its leaf. They are
+    /// read in a block only the handed lanes enter, since a candidate's
+    /// accessors are defined only at one. Leaves `self.cur` at the block
+    /// after; false for every lane not handed. A fourth answer says the title's
+    /// test missed, a fifth that its ray at the leaf (object-space origin or
+    /// direction, any component) is further from the card's than the walks'
+    /// slack allows.
+    fn nat_compared(&mut self, w: Native, handed: V, ray: &Ray, own: [V; 4]) -> [V; 5] {
+        let (read, after) = (self.s.m.new_block(), self.s.m.new_block());
+        let before = self.cur;
+        self.s.m.terminate(before, Term::CondBr(handed, read, after));
+        let q = w.n.query;
+        // The card's distance, barycentrics and face.
+        let card_t = self.s.query(read, q, Query::CandidateTriangleRayT);
+        let card_u = self
+            .s
+            .query_vector(read, q, QueryVector::CandidateTriangleBarycentrics, 0);
+        let card_v = self
+            .s
+            .query_vector(read, q, QueryVector::CandidateTriangleBarycentrics, 1);
+        let front = self.s.query(read, q, Query::CandidateTriangleFrontFace);
+        self.cur = read;
+        let [num, den, i, j] = own.map(|x| self.as_float(x));
+        let c = self.cur;
+        // (the title's test answered a miss: bvh::MISS's numerator, plus infinity)
+        let miss_bits = self.s.m.i32(bvh::MISS[0].to_bits());
+        let missed = self.s.m.cmp(c, pred::EQ, own[0], miss_bits);
+        let t = self.s.m.bin(c, Bin::SDiv, num, den);
+        // bvh::hit_t_off
+        let slack = self.s.m.f32(bvh::HW_START_SLACK.to_bits());
+        let near = self.s.m.f32(bvh::HW_START_NEAR.to_bits());
+        let part = self.s.m.bin(c, Bin::Mul, card_t, slack);
+        let part = self.s.m.bin(c, Bin::Add, part, near);
+        let apart = self.s.m.bin(c, Bin::Sub, t, card_t);
+        // (dx.op FAbs)
+        let apart = self.unary(6, apart);
+        let t_off = self.s.m.cmp(c, pred::UGT, apart, part);
+        // bvh::uv_off
+        let uv_slack = self.s.m.f32(bvh::UV_SLACK.to_bits());
+        let mut uv_off = self.s.m.bool(false);
+        for (weight, card) in [(i, card_u), (j, card_v)] {
+            let mine = self.s.m.bin(c, Bin::SDiv, weight, den);
+            let apart = self.s.m.bin(c, Bin::Sub, mine, card);
+            let apart = self.unary(6, apart);
+            let off = self.s.m.cmp(c, pred::UGT, apart, uv_slack);
+            uv_off = self.s.m.bin(c, Bin::Or, uv_off, off);
+        }
+        // bvh::facing_off: the title's clockwise against the card's front.
+        let fzero = self.s.m.f32(0);
+        let clockwise = self.s.m.cmp(c, pred::OGT, den, fzero);
+        let facing_off = self.s.m.bin(c, Bin::Xor, clockwise, front);
+        // The title's ray at the leaf against the card's object-space ray, each
+        // component with the same slack the distance has (relative, plus a floor).
+        let mut ray_off = self.s.m.bool(false);
+        for (what, mine) in [
+            (QueryVector::CandidateObjectRayOrigin, ray.origin),
+            (QueryVector::CandidateObjectRayDirection, ray.direction),
+        ] {
+            for (k, mine) in mine.into_iter().enumerate() {
+                let theirs = self.s.query_vector(c, q, what, k as u8);
+                let size = self.unary(6, theirs);
+                let part = self.s.m.bin(c, Bin::Mul, size, slack);
+                let part = self.s.m.bin(c, Bin::Add, part, near);
+                let apart = self.s.m.bin(c, Bin::Sub, mine, theirs);
+                let apart = self.unary(6, apart);
+                let off = self.s.m.cmp(c, pred::UGT, apart, part);
+                ray_off = self.s.m.bin(c, Bin::Or, ray_off, off);
+            }
+        }
+        // (a framed bottom level folds a frame into the title's ray, so the two never compare: not
+        // counted as off there; t is the same under the frame)
+        if let Some(var) = w.n.offer {
+            let (flags, four, zero) = (self.s.m.load(c, var), self.s.m.i32(4), self.s.m.i32(0));
+            let framed = self.s.m.bin(c, Bin::And, flags, four);
+            let framed = self.s.m.cmp(c, pred::NE, framed, zero);
+            let plain = self.nat_not(c, framed);
+            ray_off = self.nat_and(c, ray_off, plain);
+        }
+        self.s.m.terminate(c, Term::Br(after));
+        // The other lanes: none off.
+        let i1 = self.s.t.i1;
+        let never = self.s.m.bool(false);
+        self.cur = after;
+        [t_off, uv_off, facing_off, missed, ray_off].map(|off| {
+            let phi = self.s.m.phi(after, i1);
+            self.s.m.set_phi(phi, vec![(never, before), (off, c)]);
+            phi
+        })
     }
 
     /// The triangle test of a lane walk the card drives ([`bvh::native_triangle`]
@@ -770,8 +1139,10 @@ impl<'a> Lower<'a> {
         let own_test = self.bvh_triangle(at, kind, ray);
         // Check native: a hit of the title's short of the extent once the
         // driven walk is over (an upper bound of what it lost: the title's
-        // walk meets the triangles it was handed again).
-        if let Some(check) = w.check {
+        // walk meets the triangles it was handed again), of those the ones in
+        // a walk whose card found no candidate at any step, and the title's
+        // test of the triangle the card presented against the card's.
+        if let (Some(check), Some(had)) = (w.check, w.n.had) {
             let c = self.cur;
             let miss = self.s.m.i32(bvh::MISS[0].to_bits());
             let hit = self.s.m.cmp(c, pred::NE, own_test[0], miss);
@@ -783,7 +1154,63 @@ impl<'a> Lower<'a> {
             let candidate = self.nat_and(c, hit, ahead);
             let candidate = self.nat_and(c, candidate, short);
             let lost = self.nat_and(c, after, candidate);
-            self.hw_count(check, &[(rt_count::NATIVE_LOST, lost)]);
+            let (zero, seen) = (self.s.m.i32(0), self.s.m.load(c, had));
+            let unseen = self.s.m.cmp(c, pred::EQ, seen, zero);
+            let lost_on_miss = self.nat_and(c, lost, unseen);
+            let [t_off, uv_off, facing_off, t_miss, ray_off] = self.nat_compared(w, handed, ray, own_test);
+            let c = self.cur;
+            let mut counts = vec![
+                (rt_count::NATIVE_LOST, lost),
+                (rt_count::LOST_ON_MISS, lost_on_miss),
+                (rt_count::LEAF_TESTED, handed),
+                (rt_count::T_OFF, t_off),
+                (rt_count::UV_OFF, uv_off),
+                (rt_count::FACING_OFF, facing_off),
+            ];
+            // (the same, once a walk: the lane keeps whether it lost a hit already)
+            if let Some(var) = w.n.lost {
+                let (zero, was) = (self.s.m.i32(0), self.s.m.load(c, var));
+                let fresh = self.s.m.cmp(c, pred::EQ, was, zero);
+                let first = self.nat_and(c, lost, fresh);
+                let first_on_miss = self.nat_and(c, lost_on_miss, fresh);
+                let one = self.s.m.i32(1);
+                let now = self.s.m.select(c, lost, one, was);
+                self.s.m.store(c, var, now);
+                counts.push((rt_count::NATIVE_LOST_WALKS, first));
+                counts.push((rt_count::LOST_ON_MISS_WALKS, first_on_miss));
+            }
+            // (where the triangle compared is in a rehydrated static's leaves)
+            if let Some(var) = w.n.statics {
+                let (zero, mark) = (self.s.m.i32(0), self.s.m.load(c, var));
+                let marked = self.s.m.cmp(c, pred::NE, mark, zero);
+                let tested_static = self.nat_and(c, handed, marked);
+                let off_static = self.nat_and(c, t_off, marked);
+                counts.push((rt_count::LEAF_TESTED_STATIC, tested_static));
+                counts.push((rt_count::T_OFF_STATIC, off_static));
+            }
+            // (the distance off with the title's test a miss, or the rays alike; the
+            // face off alone; the ray off)
+            let t_miss = self.nat_and(c, t_off, t_miss);
+            let same_ray = self.nat_not(c, ray_off);
+            let same_ray = self.nat_and(c, t_off, same_ray);
+            // (a framed bottom level's rays were never compared: not "alike" either)
+            let same_ray = match w.n.offer {
+                Some(var) => {
+                    let (flags, four, zero) = (self.s.m.load(c, var), self.s.m.i32(4), self.s.m.i32(0));
+                    let framed = self.s.m.bin(c, Bin::And, flags, four);
+                    let framed = self.s.m.cmp(c, pred::NE, framed, zero);
+                    let plain = self.nat_not(c, framed);
+                    self.nat_and(c, same_ray, plain)
+                }
+                None => same_ray,
+            };
+            let on_time = self.nat_not(c, t_off);
+            let facing_only = self.nat_and(c, facing_off, on_time);
+            counts.push((rt_count::T_MISS, t_miss));
+            counts.push((rt_count::RAY_OFF, ray_off));
+            counts.push((rt_count::T_OFF_RAY_SAME, same_ray));
+            counts.push((rt_count::FACING_ONLY, facing_only));
+            self.hw_count(check, &counts);
         }
         let test_end = self.cur;
         self.s.m.terminate(test_end, Term::Br(join));
