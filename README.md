@@ -9,8 +9,8 @@ No game files: you need your own dump of the title's Xbox Series build v1.0.2.1.
 
 ### What this build adds
 
-- **RT Launcher** (`RT Launcher.exe`, or `RT Launcher.cmd`; the exe is built from `tools/rt-launcher` and only starts
-  `RT Launcher.ps1`): a window with the seven graphics presets in one dropdown, and each setting
+- **RT Launcher** (`RT Launcher.exe`, or `app\RT Launcher.cmd`; the exe is built from `tools/rt-launcher` and only starts
+  `RT Launcher.ps1` in the release's `app` folder): a window with the seven graphics presets in one dropdown, and each setting
   (console, resolution, DLSS mode, frame generation off/2x/3x/4x, frame cap, speed, window, Reflex) in a dropdown of
   its own: changing one makes the preset Custom. The game folder is chosen with Windows' own folder picker and checked
   (a folder one or two levels too high is fine); the performance report after each run is a toggle. **Export save** and

@@ -270,9 +270,9 @@ namespace RtLauncher {
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 # The build's label, shown in the windows' titles, beside the name and in Discord's status.
 $brand = 'HxG Build'
-# The windows' icon: RT Launcher.exe's (beside this file in a release), else victory.exe's.
-$appIconFrom = Join-Any $root 'RT Launcher.exe'
-if (-not (Test-Path -LiteralPath $appIconFrom)) { $appIconFrom = $exe }
+# The windows' icon: RT Launcher.exe's (in the folder above this one in a release, or beside it), else victory.exe's.
+$appIconFrom = @((Join-Any (Split-Path $root -Parent) 'RT Launcher.exe'), (Join-Any $root 'RT Launcher.exe'), $exe) |
+  Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 try { [void][RtLauncher.Console]::SetProcessDPIAware() } catch {}
 [System.Windows.Forms.Application]::EnableVisualStyles()
 try {

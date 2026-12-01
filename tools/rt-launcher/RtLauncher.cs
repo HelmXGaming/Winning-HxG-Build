@@ -1,5 +1,6 @@
-// RT Launcher.exe: starts "RT Launcher.ps1" (beside it) in this console window, the same as
-// "RT Launcher.cmd" does, for players who would rather double-click a program than a batch file.
+// RT Launcher.exe: starts "RT Launcher.ps1" (in the "app" folder beside it, as a release has it, or
+// beside it) in this console window, the same as "RT Launcher.cmd" does, for players who would rather
+// double-click a program than a batch file.
 // Everything the launcher does is in the .ps1, which stays readable; this only starts it.
 // Built by build.ps1 in this folder (the C# compiler that comes with Windows; no downloads).
 using System;
@@ -19,10 +20,11 @@ using System.Text;
 static class RtLauncher {
     static int Main(string[] args) {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
-        string script = Path.Combine(dir, "RT Launcher.ps1");
+        string script = Path.Combine(dir, "app", "RT Launcher.ps1");
+        if (!File.Exists(script)) { script = Path.Combine(dir, "RT Launcher.ps1"); }
         if (!File.Exists(script)) {
-            Console.WriteLine("RT Launcher.ps1 is not beside this program.");
-            Console.WriteLine("Unzip the whole release into one folder and start RT Launcher.exe there.");
+            Console.WriteLine("RT Launcher.ps1 is not in the app folder beside this program.");
+            Console.WriteLine("Unzip the whole release into one folder (RT Launcher.exe and its app folder) and start it there.");
             Wait();
             return 2;
         }
@@ -36,7 +38,7 @@ static class RtLauncher {
 
         ProcessStartInfo start = new ProcessStartInfo(powershell, line.ToString());
         start.UseShellExecute = false;   // this console window: the game's questions show here
-        start.WorkingDirectory = dir;
+        start.WorkingDirectory = Path.GetDirectoryName(script);
         try {
             using (Process p = Process.Start(start)) {
                 p.WaitForExit();
