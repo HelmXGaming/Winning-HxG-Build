@@ -1,0 +1,476 @@
+{
+  "schema": 1,
+  "when": "2026-12-01T03:59:48Z",
+  "note": "Prison intro sequence",
+  "machine": {
+    "kind": "desktop",
+    "gpu": "NVIDIA GeForce RTX 4070 Ti SUPER",
+    "vram_gb": 16,
+    "driver": "621.14",
+    "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "cores": 8,
+    "threads": 16,
+    "ram_gb": 47
+  },
+  "windows_build": "26200",
+  "run": {
+    "preset": "Recommended",
+    "console": "series-x",
+    "resolution": "1440",
+    "dlss": "performance",
+    "frame_generation": 2,
+    "fps_cap": "1000",
+    "switches": {
+      "VICTORY_ALLOCATOR_TRIM": "1",
+      "VICTORY_AMBIENT": "0.8",
+      "VICTORY_AMBIENT_AIR": "1.5",
+      "VICTORY_AMBIENT_SPECULAR": "1",
+      "VICTORY_BUDGET_PACK": "1",
+      "VICTORY_CARD_AWAKE": "1",
+      "VICTORY_CARD_BUFFERS_MIN_KB": "64",
+      "VICTORY_CARD_REHASH_RUNS": "1",
+      "VICTORY_CARD_STEPS": "2",
+      "VICTORY_DECLARE_ACROSS_LISTS": "1",
+      "VICTORY_DISCORD": "1",
+      "VICTORY_DISCORD_STATE": "Recommended preset, 2x frame gen",
+      "VICTORY_DLSS": "1",
+      "VICTORY_DLSS_MODE": "performance",
+      "VICTORY_DLSS_RR": "1",
+      "VICTORY_EARLY_DEPTH": "1",
+      "VICTORY_FILES_BUFFERED": "1",
+      "VICTORY_FRAMEGEN": "1",
+      "VICTORY_FRAMEGEN_ROOM_RESERVE": "1",
+      "VICTORY_FRAMEGEN_X": "2",
+      "VICTORY_FRAME_INTERVAL_US": "1000",
+      "VICTORY_FULLSCREEN": "1",
+      "VICTORY_HEAP_SYNC_AT_SUBMIT": "1",
+      "VICTORY_HEAP_SYNC_FIRST": "1",
+      "VICTORY_HELPER_PRIORITY": "1",
+      "VICTORY_INDIRECT_BATCH": "2",
+      "VICTORY_INDIRECT_WINDOW": "1",
+      "VICTORY_JOIN_COPIES": "1",
+      "VICTORY_JOIN_PARTS": "8",
+      "VICTORY_LEAVE_OUT": "02384a60fda6f2d0,731a39171b568298",
+      "VICTORY_LEVELS_ON_DEMAND": "0",
+      "VICTORY_MAP_THREADS": "1",
+      "VICTORY_MEMORY_ARENAS_AHEAD": "1",
+      "VICTORY_MEMORY_ASK_RUNS": "1",
+      "VICTORY_MEMORY_BUFFER_FAULTS": "1",
+      "VICTORY_MEMORY_DIRTY": "1",
+      "VICTORY_MEMORY_FAULT_PAGES": "40000",
+      "VICTORY_MEMORY_FRESH": "1",
+      "VICTORY_MEMORY_LAND_SENT": "1",
+      "VICTORY_MEMORY_LEAN": "1",
+      "VICTORY_MEMORY_QUIET": "1",
+      "VICTORY_MENU_CONSOLE": "series-x",
+      "VICTORY_MENU_DLSS": "performance",
+      "VICTORY_MENU_FG_TYPE": "dlss",
+      "VICTORY_MENU_FPS": "1000",
+      "VICTORY_MENU_FRAMEGEN": "2",
+      "VICTORY_MENU_RES": "1440",
+      "VICTORY_MENU_S_RES": "360",
+      "VICTORY_NATIVE_1440P": "1",
+      "VICTORY_PASSES_HOT": "1",
+      "VICTORY_PIPELINE_BOOK": "1",
+      "VICTORY_PIPELINE_PIECES": "1",
+      "VICTORY_PIPELINE_PIECES_ONLY": "graphics",
+      "VICTORY_PIPELINE_PIECES_REFUSE_UNTRANSLATED": "1",
+      "VICTORY_PIPELINE_SAMPLER_TABLE": "1",
+      "VICTORY_PIPELINE_SLOW_WORKERS": "8",
+      "VICTORY_PIPELINE_WAIT_BACKLOG": "64",
+      "VICTORY_PIPELINE_WAIT_ONCE": "1",
+      "VICTORY_POOL_SMALL": "0",
+      "VICTORY_PRELUDE_UPLOADS": "1",
+      "VICTORY_QUEUE_HOST_TEXTURES": "0",
+      "VICTORY_REFLEX": "boost",
+      "VICTORY_REFRESH_PROBE_TEXTURES": "1",
+      "VICTORY_REFRESH_PROBE_US": "300",
+      "VICTORY_REFRESH_SET": "1",
+      "VICTORY_RELAY": "2",
+      "VICTORY_RELAY_COPY": "1",
+      "VICTORY_RIPE_BLOCKS": "0",
+      "VICTORY_SEND_COPIED_FIND": "1",
+      "VICTORY_SEND_THREAD": "1",
+      "VICTORY_SHOW_AFTER": "1",
+      "VICTORY_SHOW_NEW_LATER": "1",
+      "VICTORY_SLOT_EVICT": "1",
+      "VICTORY_SOFT_VIEWS": "copies",
+      "VICTORY_SPANS_QUICK": "1",
+      "VICTORY_STAGING_NO_ZERO": "1",
+      "VICTORY_SYNC_FINE": "1",
+      "VICTORY_SYNC_IN_PLACE": "1",
+      "VICTORY_TABLED_REREAD": "1",
+      "VICTORY_TEXSPK_PASS_MS": "8",
+      "VICTORY_TEXTURE_CATCHUP": "0",
+      "VICTORY_TEXTURE_LOOK_ONCE": "1",
+      "VICTORY_TEXTURE_NO_WAIT": "1",
+      "VICTORY_TEXTURE_POOL": "1",
+      "VICTORY_TEXTURE_READ_AHEAD": "1",
+      "VICTORY_TEXTURE_ROOM_PERCENT": "80",
+      "VICTORY_TEXTURE_STAGE_MS": "16",
+      "VICTORY_THIN": "1",
+      "VICTORY_TITLE_WRITE_RANGE": "1",
+      "VICTORY_UNDER_PARTS": "1",
+      "VICTORY_UPLOAD_AHEAD": "1",
+      "VICTORY_WC_NO_BACK": "1",
+      "VICTORY_WC_NO_BACK_MIN_KB": "1024",
+      "VICTORY_WIDE_BACK": "1"
+    }
+  },
+  "measured": {
+    "seconds": 284,
+    "lines": 56,
+    "first_seconds_left_out": 60,
+    "fps_median": 21.6,
+    "fps_slowest_tenth": 17.1,
+    "fps_fastest_tenth": 25.7,
+    "shown_fps_median": 43.2,
+    "ms_per_frame_median": 46.3,
+    "preparing_ms_median": 31.2,
+    "copies_ms_median": 11.6,
+    "textures_ms_median": 0.7,
+    "gpu_ms_median": 0.2,
+    "draws_median": 5108,
+    "dropped_draws_mean": 405.1,
+    "pipelines_being_made_at_end": 0
+  },
+  "samples": [
+    [
+      0,
+      91.9,
+      10.9,
+      5.8
+    ],
+    [
+      5,
+      24.4,
+      41,
+      31.8
+    ],
+    [
+      10,
+      18.2,
+      54.9,
+      43
+    ],
+    [
+      15,
+      18.9,
+      52.8,
+      43
+    ],
+    [
+      20,
+      25.7,
+      39,
+      28.2
+    ],
+    [
+      26,
+      23.7,
+      42.3,
+      35.5
+    ],
+    [
+      31,
+      24.4,
+      41,
+      31.6
+    ],
+    [
+      36,
+      14.6,
+      68.3,
+      42.4
+    ],
+    [
+      41,
+      19.7,
+      50.9,
+      37.4
+    ],
+    [
+      46,
+      23.3,
+      42.9,
+      27.8
+    ],
+    [
+      52,
+      17,
+      58.9,
+      41.8
+    ],
+    [
+      57,
+      25.6,
+      39,
+      29.7
+    ],
+    [
+      62,
+      24.7,
+      40.4,
+      29.8
+    ],
+    [
+      67,
+      17.1,
+      58.6,
+      43.7
+    ],
+    [
+      72,
+      22,
+      45.5,
+      31.2
+    ],
+    [
+      78,
+      21.9,
+      45.7,
+      31.4
+    ],
+    [
+      83,
+      20.7,
+      48.2,
+      32.5
+    ],
+    [
+      88,
+      21.1,
+      47.3,
+      29.6
+    ],
+    [
+      93,
+      21.2,
+      47.1,
+      31.4
+    ],
+    [
+      98,
+      21.5,
+      46.6,
+      29.9
+    ],
+    [
+      104,
+      22.1,
+      45.3,
+      31.5
+    ],
+    [
+      109,
+      21.6,
+      46.2,
+      30.6
+    ],
+    [
+      114,
+      20.5,
+      48.8,
+      30.1
+    ],
+    [
+      119,
+      14.7,
+      67.9,
+      32
+    ],
+    [
+      124,
+      22.6,
+      44.3,
+      27
+    ],
+    [
+      129,
+      20.6,
+      48.6,
+      33.2
+    ],
+    [
+      134,
+      22,
+      45.5,
+      30.6
+    ],
+    [
+      139,
+      20.8,
+      48,
+      32.3
+    ],
+    [
+      145,
+      1.5,
+      680,
+      25.1
+    ],
+    [
+      150,
+      17.4,
+      57.4,
+      37.4
+    ],
+    [
+      155,
+      19.6,
+      51,
+      33.6
+    ],
+    [
+      160,
+      20.4,
+      49,
+      31.3
+    ],
+    [
+      166,
+      20,
+      50.1,
+      32.4
+    ],
+    [
+      171,
+      20.6,
+      48.5,
+      30.5
+    ],
+    [
+      176,
+      23.1,
+      43.2,
+      29.1
+    ],
+    [
+      181,
+      21.9,
+      45.7,
+      31
+    ],
+    [
+      186,
+      21.6,
+      46.3,
+      29.7
+    ],
+    [
+      191,
+      21.7,
+      46.2,
+      30
+    ],
+    [
+      196,
+      19.1,
+      52.4,
+      33.1
+    ],
+    [
+      201,
+      19.4,
+      51.5,
+      33.2
+    ],
+    [
+      207,
+      19,
+      52.7,
+      36.5
+    ],
+    [
+      212,
+      27.3,
+      36.7,
+      27.2
+    ],
+    [
+      217,
+      17.4,
+      57.6,
+      35.7
+    ],
+    [
+      222,
+      17.1,
+      58.3,
+      36.1
+    ],
+    [
+      227,
+      22.7,
+      44,
+      35.9
+    ],
+    [
+      232,
+      23.7,
+      42.1,
+      27.1
+    ],
+    [
+      237,
+      19.7,
+      50.7,
+      28.9
+    ],
+    [
+      243,
+      22.4,
+      44.7,
+      31.6
+    ],
+    [
+      248,
+      25.7,
+      39,
+      25.6
+    ],
+    [
+      253,
+      24.5,
+      40.8,
+      26.3
+    ],
+    [
+      258,
+      24.1,
+      41.4,
+      26.5
+    ],
+    [
+      263,
+      25.2,
+      39.6,
+      24.8
+    ],
+    [
+      268,
+      25.8,
+      38.7,
+      26.4
+    ],
+    [
+      273,
+      25.9,
+      38.7,
+      27
+    ],
+    [
+      279,
+      24.4,
+      40.9,
+      28
+    ],
+    [
+      284,
+      4.9,
+      203.4,
+      30.9
+    ]
+  ],
+  "received": "2026-12-01T04:06:06Z"
+}
