@@ -129,10 +129,16 @@ const POLL: Duration = Duration::from_millis(8);
 /// it. The pad itself goes by `victory_gpu::keybinds` (the F1 menu can
 /// change each of the first fourteen and the sticks' and triggers' keys,
 /// [`bound_key`]); scripted keys (`VICTORY_KEYS`) keep this table.
-/// Sticks: W/A/S/D left, I/J/K/L right; triggers Z and C. The letters are
-/// where a US keyboard has them ([`pad_key`]): the same keys under the
-/// fingers on every layout (Z/Q/S/D on AZERTY).
-/// Extra shooter bindings append Space (A), R (B), LShift/RShift (L3), LCtrl/RCtrl (R3).
+/// GTA V's layout on PC: W/A/S/D move, Shift sprint (A), Space jump (X), F
+/// vehicle (Y), R reload (B), Q cover (RB), Tab weapon wheel (LB), Ctrl
+/// crouch (L3), C look behind (R3), V camera (View), Esc pause (Menu), the
+/// arrows the D-pad; the mouse aims and shoots, I/J/K/L also move the camera,
+/// Z and X are the triggers. The letters are where a US keyboard has them
+/// ([`pad_key`]): the same keys under the fingers on every layout.
+/// Extra keys after the fourteen: Enter (A) and Backspace (B) for menus,
+/// the right Shift and Ctrl as the left ones, P pause; on foot E is the
+/// D-pad's right (the context action) and in a vehicle the horn (L3), with
+/// Space the handbrake (RB) there ([`DRIVING_EXTRA`]).
 const FALLBACK_BUTTONS: [(u8, u32); 20] = [
     (fallback_key(PadControl::Menu), MENU),
     (fallback_key(PadControl::View), VIEW),
@@ -148,27 +154,37 @@ const FALLBACK_BUTTONS: [(u8, u32); 20] = [
     (fallback_key(PadControl::RightShoulder), RIGHT_SHOULDER),
     (fallback_key(PadControl::LeftStick), LEFT_STICK),
     (fallback_key(PadControl::RightStick), RIGHT_STICK),
-    (0x20, A),           // Space
-    (b'R', B),           // Reload / Back
-    (0xA0, LEFT_STICK),  // LShift
-    (0xA1, LEFT_STICK),  // RShift
-    (0xA2, RIGHT_STICK), // LCtrl
-    (0xA3, RIGHT_STICK), // RCtrl
+    (0x0D, A),           // Enter (menus)
+    (0x08, B),           // Backspace (menus)
+    (0xA1, A),           // right Shift: sprint, as the left
+    (0xA3, LEFT_STICK),  // right Ctrl: crouch, as the left
+    (b'P', MENU),        // pause
+    (b'E', RIGHT),       // the context action (in a vehicle: DRIVING_EXTRA)
 ];
+
+/// In the driver's seat, in place of the on-foot extras' E: E the horn (L3) and Space the
+/// handbrake (RB), as GTA V on PC has them.
+const DRIVING_EXTRA: [(u8, u32); 2] = [(b'E', LEFT_STICK), (0x20, RIGHT_SHOULDER)];
 
 /// Where the stand-in pad's letters are on the keyboard: scan code (set 1)
 /// and the letter a US layout prints there.
-const LETTER_POSITIONS: [(u32, u8); 17] = [
+/// Every letter: a key the player binds in F1 (V, P, M ...) is found by its place as well.
+const LETTER_POSITIONS: [(u32, u8); 26] = [
     (0x10, b'Q'),
     (0x11, b'W'),
     (0x12, b'E'),
     (0x13, b'R'),
+    (0x14, b'T'),
     (0x15, b'Y'),
+    (0x16, b'U'),
     (0x17, b'I'),
+    (0x18, b'O'),
+    (0x19, b'P'),
     (0x1E, b'A'),
     (0x1F, b'S'),
     (0x20, b'D'),
     (0x21, b'F'),
+    (0x22, b'G'),
     (0x23, b'H'),
     (0x24, b'J'),
     (0x25, b'K'),
@@ -176,6 +192,10 @@ const LETTER_POSITIONS: [(u32, u8); 17] = [
     (0x2C, b'Z'),
     (0x2D, b'X'),
     (0x2E, b'C'),
+    (0x2F, b'V'),
+    (0x30, b'B'),
+    (0x31, b'N'),
+    (0x32, b'M'),
 ];
 
 /// The scan code of the stand-in pad's letter `vk` on a US layout.
@@ -351,12 +371,16 @@ fn fallback_for_seat(keys: &[KeyState], seat: VehicleSeat) -> PadState {
         }
     };
     let driving = seat == VehicleSeat::Driver;
-    // the bound fourteen, then the extra shooter keys (Space, R, Shift, Ctrl)
+    // (Driving, Shift and Ctrl lean the vehicle, below, and Space is the handbrake
+    // ([`DRIVING_EXTRA`]): no other button of theirs then.)
+    let leaning = |control: PadControl| driving && matches!(bound_key(control).0, 0xA0..=0xA3 | 0x20);
+    // the bound fourteen, then the extra keys (on foot, or the driver's)
+    let extra: &[(u8, u32)] = if driving { &DRIVING_EXTRA } else { &FALLBACK_BUTTONS[BOUND_BUTTONS.len()..] };
     let buttons = BOUND_BUTTONS
         .iter()
-        .filter(|&&(control, _)| on(control) != 0.0)
+        .filter(|&&(control, _)| !leaning(control) && on(control) != 0.0)
         .fold(0, |all, (_, bit)| all | bit)
-        | FALLBACK_BUTTONS[BOUND_BUTTONS.len()..]
+        | extra
             .iter()
             .filter(|&&(vk, _)| !(driving && matches!(vk, 0xA0..=0xA3)) && on_key(vk) != 0.0)
             .fold(0, |all, (_, bit)| all | bit);
@@ -3402,9 +3426,9 @@ mod tests {
             let default = victory_gpu::keybinds::BINDS[control as usize].default;
             assert!(FALLBACK_BUTTONS.contains(&(default, bit)), "{}", victory_gpu::keybinds::BINDS[control as usize].var);
         }
-        // and the sticks and triggers keep W/A/S/D, I/J/K/L, Z and C
+        // and the triggers are Z and X, the sticks W/A/S/D and I/J/K/L
         let defaults: Vec<u8> = victory_gpu::keybinds::BINDS[bind::LEFT_TRIGGER..].iter().map(|b| b.default).collect();
-        assert_eq!(defaults, b"ZCWSADIKJL");
+        assert_eq!(defaults, b"ZXWSADIKJL");
         // the F1 menu's controls are victory-core's pad controls, in the same
         // order and with the same default keys
         assert_eq!(PadControl::ALL.len(), victory_gpu::keybinds::COUNT);
@@ -3809,7 +3833,7 @@ mod tests {
         register(hub, KEYBOARD_KIND, 2, &log);
         assert_eq!(*log.lock().unwrap(), [(KEYBOARD, STATUS_CONNECTED, 0)]);
 
-        let keys = vec![key(b'W'), key(0x0D), key(b'L'), key(b'C')];
+        let keys = vec![key(b'W'), key(0x0D), key(b'L'), key(b'X')];
         host.lock().unwrap().keys = keys.clone();
         hub.poll();
         let r = current(hub, KEYBOARD_KIND, KEYBOARD).unwrap();
@@ -3878,10 +3902,12 @@ mod tests {
         let pad = fallback(&[at(0x11, b'Z'), at(0x1E, b'Q')]);
         assert_eq!((pad.left_x, pad.left_y, pad.left_trigger), (-1.0, 1.0, 0.0));
         // Its key marked W is in the bottom row, where the left trigger is; the one marked A is
-        // the left shoulder's.
+        // Q's place, cover's (the right shoulder).
         let pad = fallback(&[at(0x2C, b'W'), at(0x10, b'A')]);
         assert_eq!((pad.left_x, pad.left_y, pad.left_trigger), (0.0, 0.0, 1.0));
-        assert_eq!(pad.buttons, LEFT_SHOULDER);
+        assert_eq!(pad.buttons, RIGHT_SHOULDER);
+        // A letter the old table had no place for (V, the camera) is found by its place too.
+        assert_eq!(fallback(&[at(0x2F, b'V')]).buttons, VIEW);
         // A letter in none of the pad's places presses nothing (Dvorak's S, right of L).
         assert_eq!(fallback(&[at(0x27, b'S')]), PadState::default());
         // Keys that are no letters are the same on every layout.
@@ -4104,6 +4130,7 @@ mod tests {
     #[test]
     fn shooter_keys_and_overlay_merge_into_pads() {
         let (hub, host) = fake_with(true);
+        // Space jump (X), R reload (B), Shift sprint (A), Ctrl crouch (L3)
         host.lock().unwrap().keys = vec![key(0x20), key(b'R'), key(0xA0), key(0xA2)];
         host.lock().unwrap().overlay = PadState {
             buttons: RIGHT_STICK,
@@ -4116,7 +4143,7 @@ mod tests {
         assert_eq!(
             pad(r),
             PadState {
-                buttons: A | B | LEFT_STICK | RIGHT_STICK,
+                buttons: A | B | X | LEFT_STICK | RIGHT_STICK,
                 left_trigger: 1.0,
                 right_trigger: 1.0,
                 ..Default::default()
@@ -4338,30 +4365,35 @@ mod tests {
     #[test]
     fn driver_vs_passenger_seat_remaps_throttle_pitch_and_mouse_buttons() {
         let keys = vec![key(b'W'), key(b'F'), key(0x20), key(0xA0), key(0xA2)];
-        // On foot / passenger: W drives left_y, LShift/LCtrl press L3/R3.
+        // On foot / passenger: W drives left_y; F the vehicle (Y), Space jump (X), LShift sprint
+        // (A), LCtrl crouch (L3).
         let on_foot = fallback_for_seat(&keys, VehicleSeat::None);
         assert_eq!(on_foot.left_y, 1.0);
         assert_eq!(on_foot.right_trigger, 0.0);
-        assert_eq!(on_foot.buttons, A | LEFT_STICK | RIGHT_STICK);
+        assert_eq!(on_foot.buttons, Y | X | A | LEFT_STICK);
 
         let passenger = fallback_for_seat(&keys, VehicleSeat::Passenger);
         assert_eq!(passenger, on_foot);
 
-        // Driver: W/S -> RT/LT, disconnected from left_y; LShift/LCtrl -> left_y (+1/-1) with L3/R3 suppressed; F -> L3 horn kept.
-        let driver = fallback_for_seat(&[key(b'W'), key(b'F'), key(0x20)], VehicleSeat::Driver);
+        // Driver: W/S -> RT/LT, disconnected from left_y; LShift/LCtrl -> left_y (+1/-1) with
+        // their buttons suppressed; F out of the vehicle (Y), Space the handbrake (RB) and not
+        // the jump, E the horn (L3).
+        let driver = fallback_for_seat(&[key(b'W'), key(b'F'), key(0x20), key(b'E')], VehicleSeat::Driver);
         assert_eq!(driver.right_trigger, 1.0);
         assert_eq!(driver.left_trigger, 0.0);
         assert_eq!(driver.left_y, 0.0);
-        assert_eq!(driver.buttons, A | LEFT_STICK);
+        assert_eq!(driver.buttons, Y | RIGHT_SHOULDER | LEFT_STICK);
+        // On foot E is the context action (the D-pad's right).
+        assert_eq!(fallback_for_seat(&[key(b'E')], VehicleSeat::None).buttons, RIGHT);
 
         let driver_brake = fallback_for_seat(&[key(b'S'), key(0xA2)], VehicleSeat::Driver);
         assert_eq!(driver_brake.left_trigger, 1.0);
         assert_eq!(driver_brake.left_y, -1.0);
-        assert_eq!(driver_brake.buttons, 0); // LCtrl -> R3 suppressed
+        assert_eq!(driver_brake.buttons, 0); // LCtrl -> L3 suppressed
 
         let driver_pitch = fallback_for_seat(&[key(0xA0), key(0xA1), key(0xA3)], VehicleSeat::Driver);
         assert_eq!(driver_pitch.left_y, 1.0);
-        assert_eq!(driver_pitch.buttons, 0); // LShift/RShift -> L3 & RCtrl -> R3 suppressed
+        assert_eq!(driver_pitch.buttons, 0); // LShift/RShift -> A & RCtrl -> L3 suppressed
 
         // Driver mouse buttons when wheel closed: RMB -> LB, LMB -> RB, MMB -> R3.
         assert_eq!(
@@ -4387,11 +4419,11 @@ mod tests {
             (RIGHT_STICK, 1.0, 1.0)
         );
 
-        // AircraftPilot keeps stock VIctory flight mapping: W/S -> left_y pitch, Z/C -> LT/RT, Shift/Ctrl -> L3/R3.
+        // AircraftPilot keeps the on-foot mapping: W/S -> left_y pitch, Z/X -> LT/RT.
         let pilot = fallback_for_seat(&keys, VehicleSeat::AircraftPilot);
         assert_eq!(pilot, on_foot);
         let pilot_pitch_down = fallback_for_seat(
-            &[key(b'S'), key(b'Z'), key(b'C')],
+            &[key(b'S'), key(b'Z'), key(b'X')],
             VehicleSeat::AircraftPilot,
         );
         assert_eq!(pilot_pitch_down.left_y, -1.0);

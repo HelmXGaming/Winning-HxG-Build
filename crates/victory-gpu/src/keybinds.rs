@@ -61,22 +61,26 @@ pub const COUNT: usize = 24;
 /// name column (27 characters).
 #[rustfmt::skip]
 pub const BINDS: [Bind; COUNT] = [
+    // GTA V's keys on PC for its pad buttons: Shift sprint, Space jump, F vehicle in and out,
+    // R reload, Q cover, Tab the weapon wheel, Ctrl crouch, C look behind, V camera. The
+    // mouse aims and shoots (right and left button) and moves the camera itself.
     Bind { var: "VICTORY_KEY_MENU", label: "KEY: MENU (START)", default: 0x1B },          // Esc
-    Bind { var: "VICTORY_KEY_VIEW", label: "KEY: VIEW (BACK)", default: 0x09 },           // Tab
-    Bind { var: "VICTORY_KEY_A", label: "KEY: A", default: 0x0D },                        // Enter
-    Bind { var: "VICTORY_KEY_B", label: "KEY: B", default: 0x08 },                        // Backspace
-    Bind { var: "VICTORY_KEY_X", label: "KEY: X", default: b'X' },
-    Bind { var: "VICTORY_KEY_Y", label: "KEY: Y", default: b'Y' },
+    Bind { var: "VICTORY_KEY_VIEW", label: "KEY: VIEW (BACK)", default: b'V' },
+    Bind { var: "VICTORY_KEY_A", label: "KEY: A", default: 0xA0 },                        // left Shift
+    Bind { var: "VICTORY_KEY_B", label: "KEY: B", default: b'R' },
+    Bind { var: "VICTORY_KEY_X", label: "KEY: X", default: 0x20 },                        // Space
+    Bind { var: "VICTORY_KEY_Y", label: "KEY: Y", default: b'F' },
     Bind { var: "VICTORY_KEY_DPAD_UP", label: "KEY: D-PAD UP", default: 0x26 },           // arrows
     Bind { var: "VICTORY_KEY_DPAD_DOWN", label: "KEY: D-PAD DOWN", default: 0x28 },
     Bind { var: "VICTORY_KEY_DPAD_LEFT", label: "KEY: D-PAD LEFT", default: 0x25 },
     Bind { var: "VICTORY_KEY_DPAD_RIGHT", label: "KEY: D-PAD RIGHT", default: 0x27 },
-    Bind { var: "VICTORY_KEY_LB", label: "KEY: LEFT BUMPER", default: b'Q' },
-    Bind { var: "VICTORY_KEY_RB", label: "KEY: RIGHT BUMPER", default: b'E' },
-    Bind { var: "VICTORY_KEY_LS", label: "KEY: LEFT STICK PRESS", default: b'F' },
-    Bind { var: "VICTORY_KEY_RS", label: "KEY: RIGHT STICK PRESS", default: b'H' },
+    Bind { var: "VICTORY_KEY_LB", label: "KEY: LEFT BUMPER", default: 0x09 },             // Tab
+    Bind { var: "VICTORY_KEY_RB", label: "KEY: RIGHT BUMPER", default: b'Q' },
+    Bind { var: "VICTORY_KEY_LS", label: "KEY: LEFT STICK PRESS", default: 0xA2 },        // left Ctrl
+    Bind { var: "VICTORY_KEY_RS", label: "KEY: RIGHT STICK PRESS", default: b'C' },
+    // (the mouse's buttons are the triggers; these keys as well, for a mouse-less play)
     Bind { var: "VICTORY_KEY_LT", label: "KEY: LEFT TRIGGER", default: b'Z' },
-    Bind { var: "VICTORY_KEY_RT", label: "KEY: RIGHT TRIGGER", default: b'C' },
+    Bind { var: "VICTORY_KEY_RT", label: "KEY: RIGHT TRIGGER", default: b'X' },
     Bind { var: "VICTORY_KEY_LS_UP", label: "KEY: LEFT STICK UP", default: b'W' },
     Bind { var: "VICTORY_KEY_LS_DOWN", label: "KEY: LEFT STICK DOWN", default: b'S' },
     Bind { var: "VICTORY_KEY_LS_LEFT", label: "KEY: LEFT STICK LEFT", default: b'A' },

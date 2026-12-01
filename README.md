@@ -549,18 +549,24 @@ In F1, **CONTROLS** selects Auto, Keyboard, Gamepad, or DualSense (Native). Save
     ADS/zoom scaling, and automatically release/restore the cursor on the Pause
     menu, Map, Shop/Modal UI, and the **F1** overlay (click back in to re-lock
     without firing).
-  - **On foot / aircraft**: `WASD` move/pitch, `LMB` = RT (fire), `RMB` = LT
-    (aim), `MMB` / `H` / `Ctrl` = R3, `Shift` / `F` = L3, `Space` / `Enter` = A,
-    `R` / `Backspace` = B, `X` / `Y`, `Q` = LB, `E` = RB, `Esc` = Menu,
-    `Tab` = View, Arrow keys = D-pad (when no controller is attached, `IJKL` and
-    `Z`/`C` also drive the stand-in right stick and triggers).
-  - **Radial wheel (`Q`)**: moving the mouse selects sectors; scrolling the
+  - **GTA V's keys on PC** (the defaults; F1 > KEY rows change each one). The
+    RT Launcher's **Controls** setting switches this on (Keyboard & mouse, or
+    Auto with no controller plugged in).
+  - **On foot / aircraft**: `WASD` move/pitch, mouse = camera, `LMB` = RT
+    (fire), `RMB` = LT (aim), `Shift` = A (sprint), `Space` = X (jump), `F` = Y
+    (vehicle in/out), `R` = B (reload), `Q` = RB (cover), `Tab` = LB (weapon
+    wheel), `Ctrl` = L3 (crouch), `C` / `MMB` = R3 (look behind), `V` = View
+    (camera), `Esc` / `P` = Menu (pause), `E` = D-pad right (context action),
+    arrow keys = D-pad, `Enter` / `Backspace` = A / B in menus (`IJKL` and
+    `Z`/`X` also drive the stand-in right stick and triggers).
+  - **Radial wheel (`Tab`)**: moving the mouse selects sectors; scrolling the
     mouse wheel cycles sub-slot items via `RT` / `LT` (`VICTORY_WHEEL_SCROLL_INVERT=1`
     inverts wheel direction).
   - **Driving (non-aircraft vehicles)**: `W` = RT (throttle), `S` = LT
     (brake/reverse), `A`/`D` steer, `LShift`/`LCtrl` pitch forward/back
-    (bikes/boats), `Space` = A, `E` = RB (handbrake), `F` = L3 (horn), `MMB` = R3
-    (look behind), and when the radial wheel is closed `RMB` = LB / `LMB` = RB.
+    (bikes/boats), `Space` = RB (handbrake), `E` = L3 (horn), `F` = Y (out),
+    `C` / `MMB` = R3 (look behind), and when the radial wheel is closed
+    `RMB` = LB / `LMB` = RB.
   - **Tuning env vars**: `VICTORY_MOUSE_SENS` (default `0.0015`),
     `VICTORY_MOUSE_INVERT_Y=1`, `VICTORY_WHEEL_SENS` (default `0.008`),
     `VICTORY_WHEEL_SCROLL_INVERT=1`, `VICTORY_VEHICLE_AUTO_CENTER=1`,

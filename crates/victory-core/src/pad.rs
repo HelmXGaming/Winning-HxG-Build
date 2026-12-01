@@ -70,22 +70,23 @@ pad_controls!(
 #[must_use]
 pub const fn fallback_key(control: PadControl) -> u8 {
     match control {
+        // GTA V's keys on PC (victory-gpu's keybinds has the same defaults).
         PadControl::Menu => VK_ESCAPE,
-        PadControl::View => VK_TAB,
-        PadControl::A => VK_RETURN,
-        PadControl::B => VK_BACK,
-        PadControl::X => b'X',
-        PadControl::Y => b'Y',
+        PadControl::View => b'V',
+        PadControl::A => 0xA0, // left Shift: sprint
+        PadControl::B => b'R',
+        PadControl::X => 0x20, // Space: jump
+        PadControl::Y => b'F',
         PadControl::Up => VK_UP,
         PadControl::Down => VK_DOWN,
         PadControl::Left => VK_LEFT,
         PadControl::Right => VK_RIGHT,
-        PadControl::LeftShoulder => b'Q',
-        PadControl::RightShoulder => b'E',
-        PadControl::LeftStick => b'F',
-        PadControl::RightStick => b'H',
+        PadControl::LeftShoulder => VK_TAB, // weapon wheel
+        PadControl::RightShoulder => b'Q',  // cover
+        PadControl::LeftStick => 0xA2,      // left Ctrl: crouch
+        PadControl::RightStick => b'C',     // look behind
         PadControl::LeftTrigger => b'Z',
-        PadControl::RightTrigger => b'C',
+        PadControl::RightTrigger => b'X',
         PadControl::LeftStickUp => b'W',
         PadControl::LeftStickDown => b'S',
         PadControl::LeftStickLeft => b'A',

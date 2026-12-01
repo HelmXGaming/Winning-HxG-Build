@@ -189,7 +189,7 @@ function Get-CardNote($p) {
   ''
 }
 $defaults = @{ Name = 'Recommended'; Console = 'x'; Res = '1440'; Dlss = 'performance'; Fg = 2; Fps = 1000
-               Fast = $true; Window = 'full'; Reflex = 'boost' }
+               Fast = $true; Window = 'full'; Reflex = 'boost'; Controls = 'auto' }
 
 function Read-Last {
   $c = $defaults.Clone()
@@ -278,6 +278,22 @@ try { [void][RtLauncher.Console]::SetProcessDPIAware() } catch {}
 try {
   Add-Type -Namespace RtLauncher -Name Dwm -MemberDefinition '[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(System.IntPtr hwnd, int attribute, ref int value, int size);'
 } catch {}
+
+# ---- controls: keyboard and mouse (GTA V's layout on PC, the mouse moving the camera), or a controller ----
+try {
+  Add-Type -Namespace RtLauncher -Name XInput -MemberDefinition '[DllImport("xinput1_4.dll")] public static extern int XInputGetState(int user, byte[] state);'
+} catch {}
+# Whether an XInput controller (an Xbox pad, or one that acts as one) is plugged in now.
+function Test-PadConnected {
+  try {
+    for ($i = 0; $i -lt 4; $i++) { if ([RtLauncher.XInput]::XInputGetState($i, (New-Object byte[] 16)) -eq 0) { return $true } }
+  } catch {}
+  $false
+}
+# Keyboard and mouse for this start: chosen so, or Auto with no controller plugged in.
+function Test-UseMnk([string]$controls) {
+  switch ($controls) { 'mnk' { $true } 'pad' { $false } default { -not (Test-PadConnected) } }
+}
 
 # ---- theme: System (as Windows' apps are), Light or Dark; kept in launcher-theme.txt ----
 $themeFile = Join-Any $home2 'launcher-theme.txt'
@@ -715,6 +731,7 @@ function Show-LauncherWindow {
   & $addPick 'Reflex' 'NVIDIA Reflex' @('On + boost', 'On', 'Off') @('boost', 'on', 'off') 'Lower input lag. Always on with frame generation.'
   & $addPick 'Window' 'Window' @('Fullscreen', 'Window') @('full', 'window') 'Fullscreen without a border, or a window. F11 switches while playing.'
   & $addPick 'Fast' 'Speed' @('Fast', 'Plain (official)') @($true, $false) 'Fast: pipelines from pieces and parallel sending (recommended). Plain: the official settings only.'
+  & $addPick 'Controls' 'Controls' @('Auto', 'Keyboard & mouse', 'Controller') @('auto', 'mnk', 'pad') "Keyboard and mouse: GTA V's keys on PC (WASD, Shift sprint, Space jump, F vehicle, R reload, Q cover, Tab weapons, Ctrl crouch), the mouse moves the camera, aims and shoots.`nController: an Xbox or PlayStation pad. Auto: keyboard and mouse unless a controller is plugged in when the game starts."
 
   $getPick = { param($key) $b = $picks[$key]; if ($b.SelectedIndex -lt 0) { $null } else { $b.Tag.Values[$b.SelectedIndex] } }
   $setPick = {
@@ -862,7 +879,7 @@ function Show-LauncherWindow {
   $showChoice = {
     param($ch)
     $state.Busy = $true
-    foreach ($k in 'Console', 'Res', 'Dlss', 'Fg', 'Fps', 'Reflex', 'Window', 'Fast') { & $setPick $k $ch[$k] }
+    foreach ($k in 'Console', 'Res', 'Dlss', 'Fg', 'Fps', 'Reflex', 'Window', 'Fast', 'Controls') { & $setPick $k $ch[$k] }
     $picks.Dlss.Enabled = [bool]$spec.Rtx
     & $limitFg
     $state.Busy = $false
@@ -879,7 +896,7 @@ function Show-LauncherWindow {
     $p = $presets | Where-Object { $_.Name -eq $name } | Select-Object -First 1
     if ($p) {
       $ch = @{}; foreach ($k in 'Console', 'Res', 'Dlss', 'Fg', 'Fps') { $ch[$k] = $p[$k] }
-      foreach ($k in 'Reflex', 'Window', 'Fast') { $ch[$k] = & $getPick $k }
+      foreach ($k in 'Reflex', 'Window', 'Fast', 'Controls') { $ch[$k] = & $getPick $k }
       & $showChoice (Limit-ToCard $ch)
     }
     & $showNote
@@ -1011,7 +1028,7 @@ function Show-LauncherWindow {
 
   $out = @{ Action = $state.Action; Game = $state.Game; Perf = $perf.Checked }
   $ch = @{ Name = [string]$presetBox.SelectedItem }
-  foreach ($k in 'Console', 'Res', 'Dlss', 'Fg', 'Fps', 'Reflex', 'Window', 'Fast') { $ch[$k] = & $getPick $k }
+  foreach ($k in 'Console', 'Res', 'Dlss', 'Fg', 'Fps', 'Reflex', 'Window', 'Fast', 'Controls') { $ch[$k] = & $getPick $k }
   $out.Choice = $ch
   $form.Dispose()
   $out
@@ -1040,7 +1057,7 @@ while ($true) {
     if ([int]$c.Fg -ge 2) { $playArgs += @('--framegen', [string]$c.Fg) }
     Write-Output "DRYRUN game: $gameDir"
     Write-Output "DRYRUN perf: $perfOn"
-    Write-Output ("DRYRUN $(if ($warm) { 'precompile, then ' })$($c.Name): " + (($playArgs | Select-Object -Skip 2) -join ' ') + " fast=$($c.Fast) window=$($c.Window) reflex=$($c.Reflex)")
+    Write-Output ("DRYRUN $(if ($warm) { 'precompile, then ' })$($c.Name): " + (($playArgs | Select-Object -Skip 2) -join ' ') + " fast=$($c.Fast) window=$($c.Window) reflex=$($c.Reflex) controls=$($c.Controls) mnk=$(Test-UseMnk $c.Controls)")
     if ($env:RT_LAUNCHER_TEST_RUNNING) {
       # (Testing the Stop game window: a stand-in process with a child of its own.)
       $standIn = Start-Process powershell -ArgumentList '-NoProfile', '-Command', 'Start-Process powershell -ArgumentList ''-NoProfile'',''-Command'',''Start-Sleep 60'' -WindowStyle Hidden; Start-Sleep 60' -WindowStyle Hidden -PassThru
@@ -1078,6 +1095,10 @@ while ($true) {
     VICTORY_DISCORD = '1'
     VICTORY_DISCORD_STATE = "$($c.Name) preset$(if ([int]$c.Fg -ge 2) { ", $($c.Fg)x frame gen" }) | $brand"
   }
+  # Keyboard and mouse: F1's MOUSE AND KEYBOARD (the mouse moves the camera, aims and shoots; the
+  # keys are GTA V's), and CONTROLS left to AUTO; a controller: neither.
+  if (Test-UseMnk ([string]$c.Controls)) { $sets.VICTORY_MNK = '1'; $sets.VICTORY_CONTROLS = 'auto' }
+  else { $sets.VICTORY_MNK = '0'; $sets.VICTORY_CONTROLS = 'auto' }
   if ($c.Reflex -ne 'off') { $sets.VICTORY_REFLEX = $c.Reflex }
   if ($c.Fast) {
     $fast = 'VICTORY_PIPELINE_WAIT_ONCE=1 VICTORY_PIPELINE_WAIT_BACKLOG=64 VICTORY_PIPELINE_SLOW_WORKERS=8 ' +
@@ -1096,7 +1117,7 @@ while ($true) {
   # The F1 menu's own picture choices would win over this launcher's: dropped, every other F1 choice kept.
   $menuFile = Join-Any $home2 'victory-settings.txt'
   if (Test-Path -LiteralPath $menuFile) {
-    $drop = '^(VICTORY_MENU_(RES|DLSS|FRAMEGEN|FPS|CONSOLE)|VICTORY_FULLSCREEN|VICTORY_REFLEX)='
+    $drop = '^(VICTORY_MENU_(RES|DLSS|FRAMEGEN|FPS|CONSOLE)|VICTORY_FULLSCREEN|VICTORY_REFLEX|VICTORY_MNK|VICTORY_CONTROLS)='
     (Get-Content -LiteralPath $menuFile) | Where-Object { $_ -notmatch $drop } | Set-Content -LiteralPath $menuFile -Encoding ascii
   }
 
