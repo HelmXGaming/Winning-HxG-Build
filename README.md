@@ -4,7 +4,7 @@ Frame rates of VIctory-NVIDIA-RT on players' PCs, sent by **Perf Logger** (the R
 Rendered fps leave out the first minute of each run (shaders being made); *shown* adds frame generation.
 Build: the release the run was made with; ≈ marks a guess by date, for reports that do not name it.
 
-**7** runs from **4** PCs. Updated by itself when a report comes in.
+**8** runs from **4** PCs. Updated by itself when a report comes in.
 
 ## RTX 4070 Ti SUPER · AMD Ryzen 7 7800X3D 8-Core Processor · 47 GB RAM (desktop)
 
@@ -21,17 +21,18 @@ Build: the release the run was made with; ≈ marks a guess by date, for reports
 |---|---|---|---|--:|--:|--:|--:|---|---|
 | 2026-11-27 | - | Recommended | Series X, 1440p, DLSS Performance, 2x FG | **17.3** | 11.6 | 34.6 | 57.7 | *test* | [details](runs/2026-11-27_1718_laptop-rtx-5070-laptop-gpu_recommended_1bc5b7.md) |
 
+## RTX 3080 · AMD Ryzen 7 5700X3D 8-Core Processor · 32 GB RAM (desktop)
+
+| Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
+|---|---|---|---|--:|--:|--:|--:|---|---|
+| 2026-12-01 | [fa9e480](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-fa9e480) | Custom | Series X, 21:9, DLSS Performance, 2x FG | **12.2** | 10.7 | 24.4 | 81.9 | Heist | [details](runs/2026-12-01_1359_desktop-rtx-3080_custom_24d037.md) |
+| 2026-12-01 | [fa9e480](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-fa9e480) | Custom | Series X, 21:9, DLSS Performance, 2x FG | **1.5** | 0.3 | 3 | 685.6 | City | [details](runs/2026-12-01_1332_desktop-rtx-3080_custom_4b42dd.md) |
+
 ## AMD Radeon RX 9060 XT · AMD Ryzen 7 5800X 8-Core Processor · 32 GB RAM (desktop)
 
 | Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
 |---|---|---|---|--:|--:|--:|--:|---|---|
 | 2026-12-01 | ≈[45aef8c](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-45aef8c) | Recommended | Series X, 1440p, no DLSS | **11.7** | 9.7 | 11.7 | 85.7 | Jason's House and around the Neighborhood | [details](runs/2026-12-01_0632_desktop-amd-radeon-rx-9060-xt_recommended_3bcec5.md) |
-
-## RTX 3080 · AMD Ryzen 7 5700X3D 8-Core Processor · 32 GB RAM (desktop)
-
-| Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
-|---|---|---|---|--:|--:|--:|--:|---|---|
-| 2026-12-01 | [fa9e480](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-fa9e480) | Custom | Series X, 21:9, DLSS Performance, 2x FG | **1.5** | 0.3 | 3 | 685.6 | City | [details](runs/2026-12-01_1332_desktop-rtx-3080_custom_4b42dd.md) |
 
 ---
 
