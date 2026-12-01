@@ -1,0 +1,801 @@
+{
+  "schema": 1,
+  "when": "2026-12-01T13:59:37Z",
+  "note": "Heist",
+  "machine": {
+    "kind": "desktop",
+    "gpu": "NVIDIA GeForce RTX 3080",
+    "vram_gb": 10,
+    "driver": "621.01",
+    "cpu": "AMD Ryzen 7 5700X3D 8-Core Processor",
+    "cores": 8,
+    "threads": 16,
+    "ram_gb": 32
+  },
+  "windows_build": "26300",
+  "run": {
+    "preset": "Custom",
+    "console": "series-x",
+    "resolution": "ultrawide",
+    "dlss": "performance",
+    "frame_generation": 2,
+    "fps_cap": "1000",
+    "switches": {
+      "VICTORY_ALLOCATOR_TRIM": "1",
+      "VICTORY_AMBIENT": "0.8",
+      "VICTORY_AMBIENT_AIR": "1.5",
+      "VICTORY_AMBIENT_SPECULAR": "1",
+      "VICTORY_BUDGET_PACK": "1",
+      "VICTORY_CARD_AWAKE": "1",
+      "VICTORY_CARD_BUFFERS_MIN_KB": "64",
+      "VICTORY_CARD_REHASH_RUNS": "1",
+      "VICTORY_CARD_STEPS": "2",
+      "VICTORY_CONTROLS": "auto",
+      "VICTORY_DECLARE_ACROSS_LISTS": "1",
+      "VICTORY_DISCORD": "1",
+      "VICTORY_DISCORD_STATE": "Custom preset, 2x frame gen HxG Build",
+      "VICTORY_DISPLAY_WIDE": "3440x1440",
+      "VICTORY_DLSS": "1",
+      "VICTORY_DLSS_MODE": "performance",
+      "VICTORY_DLSS_RR": "0",
+      "VICTORY_EARLY_DEPTH": "1",
+      "VICTORY_FILES_BUFFERED": "1",
+      "VICTORY_FRAMEGEN": "1",
+      "VICTORY_FRAMEGEN_ROOM_RESERVE": "1",
+      "VICTORY_FRAMEGEN_X": "2",
+      "VICTORY_FRAME_INTERVAL_US": "1000",
+      "VICTORY_FULLSCREEN": "1",
+      "VICTORY_HEAP_SYNC_AT_SUBMIT": "1",
+      "VICTORY_HEAP_SYNC_FIRST": "1",
+      "VICTORY_HELPER_PRIORITY": "1",
+      "VICTORY_INDIRECT_BATCH": "2",
+      "VICTORY_INDIRECT_WINDOW": "1",
+      "VICTORY_JOIN_COPIES": "1",
+      "VICTORY_JOIN_PARTS": "8",
+      "VICTORY_LEAVE_OUT": "02384a60fda6f2d0,731a39171b568298",
+      "VICTORY_LEVELS_ON_DEMAND": "0",
+      "VICTORY_MAP_THREADS": "1",
+      "VICTORY_MEMORY_ARENAS_AHEAD": "1",
+      "VICTORY_MEMORY_ASK_RUNS": "1",
+      "VICTORY_MEMORY_BUFFER_FAULTS": "1",
+      "VICTORY_MEMORY_DIRTY": "1",
+      "VICTORY_MEMORY_FAULT_PAGES": "40000",
+      "VICTORY_MEMORY_FRESH": "1",
+      "VICTORY_MEMORY_LAND_SENT": "1",
+      "VICTORY_MEMORY_LEAN": "1",
+      "VICTORY_MEMORY_QUIET": "1",
+      "VICTORY_MENU_CONSOLE": "series-x",
+      "VICTORY_MENU_DLSS": "performance",
+      "VICTORY_MENU_FG_TYPE": "dlss",
+      "VICTORY_MENU_FPS": "1000",
+      "VICTORY_MENU_FRAMEGEN": "2",
+      "VICTORY_MENU_RES": "ultrawide",
+      "VICTORY_MENU_S_RES": "540",
+      "VICTORY_MFG_UNLOCKER": "1",
+      "VICTORY_MNK": "0",
+      "VICTORY_NATIVE_1440P": "1",
+      "VICTORY_PANEL": "0",
+      "VICTORY_PASSES_HOT": "1",
+      "VICTORY_PIPELINE_BOOK": "1",
+      "VICTORY_PIPELINE_PIECES": "1",
+      "VICTORY_PIPELINE_PIECES_ONLY": "graphics",
+      "VICTORY_PIPELINE_PIECES_REFUSE_UNTRANSLATED": "1",
+      "VICTORY_PIPELINE_SAMPLER_TABLE": "1",
+      "VICTORY_PIPELINE_SLOW_WORKERS": "8",
+      "VICTORY_PIPELINE_WAIT_BACKLOG": "64",
+      "VICTORY_PIPELINE_WAIT_ONCE": "1",
+      "VICTORY_POOL_SMALL": "0",
+      "VICTORY_PRELUDE_UPLOADS": "1",
+      "VICTORY_QUEUE_HOST_TEXTURES": "0",
+      "VICTORY_REFLEX": "boost",
+      "VICTORY_REFRESH_PROBE_TEXTURES": "1",
+      "VICTORY_REFRESH_PROBE_US": "300",
+      "VICTORY_REFRESH_SET": "1",
+      "VICTORY_RELAY": "2",
+      "VICTORY_RELAY_COPY": "1",
+      "VICTORY_RIPE_BLOCKS": "0",
+      "VICTORY_SEND_COPIED_FIND": "1",
+      "VICTORY_SEND_THREAD": "1",
+      "VICTORY_SHOW_AFTER": "1",
+      "VICTORY_SHOW_NEW_LATER": "1",
+      "VICTORY_SLOT_EVICT": "1",
+      "VICTORY_SOFT_VIEWS": "copies",
+      "VICTORY_SPANS_QUICK": "1",
+      "VICTORY_STAGING_NO_ZERO": "1",
+      "VICTORY_SYNC_FINE": "1",
+      "VICTORY_SYNC_IN_PLACE": "1",
+      "VICTORY_TABLED_REREAD": "1",
+      "VICTORY_TEXSPK_PASS_MS": "8",
+      "VICTORY_TEXTURE_CATCHUP": "0",
+      "VICTORY_TEXTURE_LOOK_ONCE": "1",
+      "VICTORY_TEXTURE_NO_WAIT": "1",
+      "VICTORY_TEXTURE_POOL": "1",
+      "VICTORY_TEXTURE_READ_AHEAD": "1",
+      "VICTORY_TEXTURE_ROOM_PERCENT": "80",
+      "VICTORY_TEXTURE_STAGE_MS": "16",
+      "VICTORY_THIN": "1",
+      "VICTORY_TITLE_WRITE_RANGE": "1",
+      "VICTORY_UI_LETTERBOX": "16x9",
+      "VICTORY_UNDER_PARTS": "1",
+      "VICTORY_UPLOAD_AHEAD": "1",
+      "VICTORY_WC_NO_BACK": "1",
+      "VICTORY_WC_NO_BACK_MIN_KB": "1024",
+      "VICTORY_WIDE_BACK": "1",
+      "VICTORY_BUILD": "nvidia-rt-fa9e480"
+    }
+  },
+  "measured": {
+    "seconds": 574,
+    "lines": 109,
+    "first_seconds_left_out": 60,
+    "fps_median": 12.2,
+    "fps_slowest_tenth": 10.7,
+    "fps_fastest_tenth": 13.9,
+    "shown_fps_median": 24.4,
+    "ms_per_frame_median": 81.9,
+    "preparing_ms_median": 52.4,
+    "copies_ms_median": 27.1,
+    "textures_ms_median": 0.9,
+    "gpu_ms_median": 1.9,
+    "draws_median": 6907,
+    "dropped_draws_mean": 208.3,
+    "pipelines_being_made_at_end": 7
+  },
+  "samples": [
+    [
+      0,
+      169.9,
+      5.9,
+      1.5
+    ],
+    [
+      5,
+      8.4,
+      119,
+      63.5
+    ],
+    [
+      10,
+      12.9,
+      77.5,
+      50.5
+    ],
+    [
+      16,
+      12.4,
+      80.9,
+      52.7
+    ],
+    [
+      22,
+      12.4,
+      80.9,
+      52.6
+    ],
+    [
+      27,
+      12.2,
+      82.2,
+      54.7
+    ],
+    [
+      32,
+      10.9,
+      91.5,
+      42.6
+    ],
+    [
+      38,
+      14.3,
+      70.2,
+      55.1
+    ],
+    [
+      43,
+      12.3,
+      81.5,
+      51.9
+    ],
+    [
+      48,
+      13.8,
+      72.3,
+      51.7
+    ],
+    [
+      53,
+      12.9,
+      77.3,
+      57.5
+    ],
+    [
+      59,
+      11.9,
+      84.1,
+      46.6
+    ],
+    [
+      64,
+      12.4,
+      80.6,
+      52.4
+    ],
+    [
+      69,
+      11.6,
+      86.2,
+      50.3
+    ],
+    [
+      74,
+      13.1,
+      76.5,
+      50.9
+    ],
+    [
+      80,
+      11,
+      90.6,
+      44.2
+    ],
+    [
+      85,
+      12.7,
+      79,
+      52.2
+    ],
+    [
+      90,
+      11.4,
+      88,
+      49.7
+    ],
+    [
+      95,
+      10.3,
+      96.8,
+      49.3
+    ],
+    [
+      101,
+      10.7,
+      93.4,
+      48.8
+    ],
+    [
+      106,
+      10.6,
+      94.7,
+      48.8
+    ],
+    [
+      111,
+      12.5,
+      80.2,
+      52.7
+    ],
+    [
+      117,
+      12.9,
+      77.7,
+      53.2
+    ],
+    [
+      122,
+      12,
+      83.7,
+      50.9
+    ],
+    [
+      127,
+      12.6,
+      79.1,
+      49.6
+    ],
+    [
+      132,
+      13.9,
+      71.7,
+      55
+    ],
+    [
+      138,
+      12.9,
+      77.3,
+      48.4
+    ],
+    [
+      143,
+      12.2,
+      81.9,
+      49
+    ],
+    [
+      149,
+      12.9,
+      77.5,
+      59.1
+    ],
+    [
+      154,
+      11.9,
+      83.7,
+      50.6
+    ],
+    [
+      160,
+      10.7,
+      93.9,
+      53.2
+    ],
+    [
+      165,
+      11.7,
+      85.6,
+      55.1
+    ],
+    [
+      170,
+      12,
+      83.4,
+      51.8
+    ],
+    [
+      176,
+      11.9,
+      83.7,
+      52.5
+    ],
+    [
+      181,
+      12.8,
+      78.2,
+      49.6
+    ],
+    [
+      186,
+      11.9,
+      84.1,
+      53.5
+    ],
+    [
+      191,
+      12.3,
+      81.2,
+      59
+    ],
+    [
+      196,
+      12.2,
+      82.3,
+      51.1
+    ],
+    [
+      202,
+      14.5,
+      69.1,
+      54.6
+    ],
+    [
+      207,
+      12.5,
+      80.2,
+      46.8
+    ],
+    [
+      212,
+      13.2,
+      75.8,
+      44.4
+    ],
+    [
+      217,
+      12.7,
+      79,
+      42.4
+    ],
+    [
+      223,
+      14,
+      71.2,
+      57.6
+    ],
+    [
+      228,
+      12.1,
+      82.7,
+      46.1
+    ],
+    [
+      233,
+      12.7,
+      78.8,
+      51
+    ],
+    [
+      239,
+      11.7,
+      85.7,
+      53.9
+    ],
+    [
+      244,
+      12,
+      83.4,
+      51.5
+    ],
+    [
+      249,
+      11.7,
+      85.7,
+      48.5
+    ],
+    [
+      254,
+      12.8,
+      78.2,
+      54.6
+    ],
+    [
+      260,
+      14.3,
+      69.8,
+      53.4
+    ],
+    [
+      265,
+      11.9,
+      84.1,
+      53
+    ],
+    [
+      270,
+      11.8,
+      84.9,
+      52.2
+    ],
+    [
+      275,
+      12.7,
+      78.7,
+      54.5
+    ],
+    [
+      281,
+      14.1,
+      70.8,
+      53.9
+    ],
+    [
+      286,
+      12.9,
+      77.8,
+      49.4
+    ],
+    [
+      291,
+      12.2,
+      82.1,
+      51.8
+    ],
+    [
+      296,
+      10.8,
+      92.4,
+      55.7
+    ],
+    [
+      302,
+      12,
+      83.4,
+      53.1
+    ],
+    [
+      307,
+      11.7,
+      85.4,
+      53.7
+    ],
+    [
+      312,
+      9.8,
+      102.3,
+      64
+    ],
+    [
+      317,
+      12.9,
+      77.8,
+      56.9
+    ],
+    [
+      323,
+      12.5,
+      80.3,
+      53.8
+    ],
+    [
+      328,
+      12.2,
+      81.7,
+      55.6
+    ],
+    [
+      333,
+      13,
+      76.8,
+      50.7
+    ],
+    [
+      338,
+      11.8,
+      84.4,
+      53.4
+    ],
+    [
+      344,
+      12.5,
+      79.9,
+      54.3
+    ],
+    [
+      349,
+      13.3,
+      75,
+      47.8
+    ],
+    [
+      354,
+      13.3,
+      74.9,
+      56.5
+    ],
+    [
+      359,
+      11.2,
+      89.4,
+      53.3
+    ],
+    [
+      365,
+      13.9,
+      72.2,
+      57.3
+    ],
+    [
+      370,
+      12.5,
+      79.9,
+      52.1
+    ],
+    [
+      375,
+      12.3,
+      81.2,
+      47.9
+    ],
+    [
+      380,
+      13,
+      77.2,
+      47
+    ],
+    [
+      386,
+      11.2,
+      89.3,
+      46.8
+    ],
+    [
+      391,
+      13.4,
+      74.8,
+      59.2
+    ],
+    [
+      396,
+      12.8,
+      78.3,
+      49.4
+    ],
+    [
+      403,
+      1.1,
+      892.9,
+      35.4
+    ],
+    [
+      408,
+      10.8,
+      92.6,
+      60.1
+    ],
+    [
+      413,
+      10.8,
+      93,
+      55
+    ],
+    [
+      419,
+      10.7,
+      93.8,
+      58.4
+    ],
+    [
+      424,
+      11.3,
+      88.3,
+      51.4
+    ],
+    [
+      429,
+      9.8,
+      102.3,
+      57.4
+    ],
+    [
+      435,
+      11.3,
+      88.3,
+      55.4
+    ],
+    [
+      440,
+      12.4,
+      80.7,
+      57.5
+    ],
+    [
+      445,
+      11,
+      90.8,
+      60
+    ],
+    [
+      450,
+      11.5,
+      87.3,
+      49.7
+    ],
+    [
+      455,
+      10.8,
+      92.4,
+      55.1
+    ],
+    [
+      461,
+      10.8,
+      92.7,
+      51.5
+    ],
+    [
+      466,
+      12.9,
+      77.5,
+      47.9
+    ],
+    [
+      472,
+      11.3,
+      88.2,
+      47.5
+    ],
+    [
+      477,
+      11.7,
+      85.5,
+      45
+    ],
+    [
+      482,
+      11.2,
+      89.6,
+      53.2
+    ],
+    [
+      488,
+      9.7,
+      103.1,
+      57.9
+    ],
+    [
+      493,
+      13,
+      77,
+      52.4
+    ],
+    [
+      498,
+      12.8,
+      78.2,
+      50.1
+    ],
+    [
+      503,
+      8.6,
+      116,
+      73.5
+    ],
+    [
+      509,
+      12.8,
+      78.1,
+      54.1
+    ],
+    [
+      514,
+      14.7,
+      68.2,
+      51.9
+    ],
+    [
+      519,
+      9.7,
+      103.6,
+      50.7
+    ],
+    [
+      525,
+      10.9,
+      91.7,
+      57.3
+    ],
+    [
+      530,
+      16.3,
+      61.3,
+      36.2
+    ],
+    [
+      535,
+      17.7,
+      56.5,
+      41.5
+    ],
+    [
+      541,
+      16.2,
+      61.8,
+      44.9
+    ],
+    [
+      546,
+      16,
+      62.6,
+      43.3
+    ],
+    [
+      552,
+      9.2,
+      108.6,
+      69.7
+    ],
+    [
+      558,
+      10.8,
+      92.6,
+      63.5
+    ],
+    [
+      563,
+      12.9,
+      77.7,
+      57.5
+    ],
+    [
+      568,
+      11.1,
+      90.4,
+      56.2
+    ],
+    [
+      574,
+      5,
+      200.8,
+      53.2
+    ]
+  ],
+  "received": "2026-12-01T14:10:26Z"
+}
