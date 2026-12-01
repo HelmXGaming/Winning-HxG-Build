@@ -47,6 +47,9 @@ pub(crate) struct Pending {
     /// Taken by a worker from the resolves' own line ([`Queue::resolves`]).
     as_resolve: AtomicBool,
     made: OnceLock<Option<HostPipeline>>,
+    /// Wakes the draws waiting for this pipeline (and only those) when it is
+    /// made or its compile is put off ([`Completion`]).
+    completion: Completion,
     /// What identifies it across runs (shader containers and state), and
     /// whether a draw or dispatch has requested it yet.
     key: String,
@@ -426,6 +429,7 @@ impl Pending {
             dropped_draws: AtomicU64::new(0),
             ran_out: AtomicBool::new(false),
             made: OnceLock::new(),
+            completion: Completion::default(),
             key: key.finalize().to_hex()[..32].to_owned(),
             used: AtomicBool::new(false),
             asked_ms: AtomicU64::new(0),
@@ -518,9 +522,7 @@ impl Pending {
                 }
             }
         }
-        let (lock, done) = &DONE;
-        let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
-        done.notify_all();
+        self.completion.notify();
     }
 }
 
@@ -618,8 +620,25 @@ pub(crate) fn hashes(p: &Pending) -> String {
     hashes.join("+")
 }
 
-/// Signalled whenever a worker has made a pipeline.
-static DONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+/// A pipeline's own wake-up for the draws waiting on it: signalled when it is
+/// made (or refused) or its compile is put off ([`Pending::make_with`]). It was
+/// one signal for every pipeline, so each one made woke every waiting draw to
+/// look again at its own (foxhound effe3e380, "wake only the waiters for the
+/// pipeline that completed").
+#[derive(Default)]
+struct Completion {
+    lock: Mutex<()>,
+    done: Condvar,
+}
+
+impl Completion {
+    /// Called after `made` (or the pause of a put-off compile) is stored; takes
+    /// the lock a waiter checks those under, so no wake is lost.
+    fn notify(&self) {
+        let _held = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.done.notify_all();
+    }
+}
 
 /// Waiting allowed per title frame, over all threads.
 fn wait_budget() -> Duration {
@@ -1342,12 +1361,12 @@ fn wait(p: &Pending, frame: u64, first: bool) {
     if p.waiters.fetch_add(1, Ordering::SeqCst) == 0 {
         boost(p, true);
     }
-    let (lock, done) = &DONE;
+    let (lock, done) = (&p.completion.lock, &p.completion.done);
     let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
     // A pipeline whose compile was put off for memory is not waited for: it
-    // is paused for a second ([`Pending::defer`] stores the pause before it
-    // takes `DONE` to wake us, and this is checked under `DONE`, so no wake
-    // is lost), and the wait would only spend the budget on it.
+    // is paused for a second ([`Pending::defer`] stores the pause before
+    // [`Completion::notify`] takes this lock to wake us, and this is checked
+    // under it, so no wake is lost), and the wait would only spend the budget on it.
     while p.made.get().is_none() && !p.retry_waits() {
         let rest = left.saturating_sub(started.elapsed());
         if rest.is_zero() {
