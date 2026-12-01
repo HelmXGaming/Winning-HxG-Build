@@ -13,6 +13,56 @@ from datetime import datetime
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPORTS = ROOT / "reports"
 RUNS = ROOT / "runs"
+# The repository's releases ([{tagName, createdAt}]), fetched by the workflow before this runs;
+# without it, builds that a report does not name are left unknown.
+RELEASES = ROOT / "releases.json"
+REPO_URL = "https://github.com/HelmXGaming/victory-fork"
+
+
+def load_releases():
+    try:
+        rows = json.loads(RELEASES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for r in rows:
+        try:
+            out.append((datetime.strptime(r["createdAt"], "%Y-%m-%dT%H:%M:%SZ"), r["tagName"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(out)
+
+
+def build_of(r, releases):
+    """The build a run was made with: (tag, exact). Exact when the report names it (Perf Logger
+    since nvidia-rt-89d5373 sends it as the switch VICTORY_BUILD); else the newest NVIDIA
+    release published before the run started, a guess by date; else (None, False)."""
+    tag = ((r.get("run") or {}).get("switches") or {}).get("VICTORY_BUILD")
+    if tag:
+        return tag, True
+    try:
+        when = datetime.strptime(r["when"], "%Y-%m-%dT%H:%M:%SZ")
+    except (KeyError, ValueError):
+        return None, False
+    before = [t for (at, t) in releases if at <= when and t.startswith("nvidia-rt-")]
+    return (before[-1], False) if before else (None, False)
+
+
+def build_cell(r, releases):
+    tag, exact = build_of(r, releases)
+    if not tag:
+        return "-"
+    short = tag.rsplit("-", 1)[-1]
+    link = f"[{short}]({REPO_URL}/releases/tag/{tag})"
+    return link if exact else f"≈{link}"
+
+
+def build_line(r, releases):
+    tag, exact = build_of(r, releases)
+    if not tag:
+        return "unknown (the report does not say, and no release came before it)"
+    link = f"[{tag}]({REPO_URL}/releases/tag/{tag})"
+    return link if exact else f"probably {link} (the newest release before the run; this report does not say)"
 
 
 def cell(v):
@@ -93,7 +143,7 @@ def chart(samples):
     ])
 
 
-def run_page(r, stem):
+def run_page(r, stem, releases):
     m, run, me = r.get("machine", {}), r.get("run", {}), r.get("measured", {})
     lines = [
         f"# {cell(run.get('preset'))} on {gpu_name(m.get('gpu'))}",
@@ -132,6 +182,7 @@ def run_page(r, stem):
         "",
         "| | |",
         "|---|---|",
+        f"| Build | {build_line(r, releases)} |",
         f"| Preset | {cell(run.get('preset'))} |",
         f"| Picture | {settings_text(run)} |",
         f"| Frame cap | {'none' if str(run.get('fps_cap')) in ('1000', '') else cell(run.get('fps_cap'))} |",
@@ -156,11 +207,12 @@ def main():
             continue
         reports.append((p.stem, r))
 
+    releases = load_releases()
     RUNS.mkdir(exist_ok=True)
     keep = set()
     for stem, r in reports:
         page = RUNS / f"{stem}.md"
-        page.write_text(run_page(r, stem), encoding="utf-8", newline="\n")
+        page.write_text(run_page(r, stem, releases), encoding="utf-8", newline="\n")
         keep.add(page.name)
     for old in RUNS.glob("*.md"):
         if old.name not in keep:
@@ -175,8 +227,9 @@ def main():
     out = [
         "# Performance reports",
         "",
-        "Frame rates of VIctory-NVIDIA-RT on players' PCs, sent by **Perf Logger** (P in the RT Launcher).",
+        "Frame rates of VIctory-NVIDIA-RT on players' PCs, sent by **Perf Logger** (the RT Launcher's Performance report toggle, or Perf Logger.cmd).",
         "Rendered fps leave out the first minute of each run (shaders being made); *shown* adds frame generation.",
+        "Build: the release the run was made with; ≈ marks a guess by date, for reports that do not name it.",
         "",
         f"**{len(reports)}** runs from **{len(by_pc)}** PCs. Updated by itself when a report comes in.",
         "",
@@ -188,8 +241,8 @@ def main():
         out += [
             f"## {pc_title(key)}",
             "",
-            "| Date | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |",
-            "|---|---|---|--:|--:|--:|--:|---|---|",
+            "| Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |",
+            "|---|---|---|---|--:|--:|--:|--:|---|---|",
         ]
         for stem, r in runs:
             run, me = r.get("run", {}), r.get("measured", {})
@@ -197,7 +250,7 @@ def main():
             if note.upper().startswith("TEST"):
                 note = "*test*"
             out.append(
-                f"| {when_text(r)[:10]} | {cell(run.get('preset'))} | {settings_text(run)} | **{fmt(me.get('fps_median'))}** | "
+                f"| {when_text(r)[:10]} | {build_cell(r, releases)} | {cell(run.get('preset'))} | {settings_text(run)} | **{fmt(me.get('fps_median'))}** | "
                 f"{fmt(me.get('fps_slowest_tenth'))} | {fmt(me.get('shown_fps_median'))} | {fmt(me.get('ms_per_frame_median'))} | {note} | "
                 f"[details](runs/{stem}.md) |"
             )

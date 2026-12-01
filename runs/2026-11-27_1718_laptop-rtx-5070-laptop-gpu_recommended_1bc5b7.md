@@ -37,6 +37,7 @@ xychart-beta
 
 | | |
 |---|---|
+| Build | unknown (the report does not say, and no release came before it) |
 | Preset | Recommended |
 | Picture | Series X, 1440p, DLSS Performance, 2x FG |
 | Frame cap | none |

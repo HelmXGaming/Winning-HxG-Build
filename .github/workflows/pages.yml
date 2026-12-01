@@ -25,6 +25,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: The releases (for the runs' builds)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release list --repo "${{ github.repository }}" --limit 200 --json tagName,createdAt > releases.json || echo "[]" > releases.json
       - run: python tools/pages.py
       - name: Commit the pages if they changed
         run: |
