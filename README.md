@@ -9,21 +9,23 @@ No game files: you need your own dump of the title's Xbox Series build v1.0.2.1.
 
 ### What this build adds
 
-- **RT Launcher** (`RT Launcher.cmd`): seven graphics presets and a custom choice of console, resolution, DLSS mode,
-  frame generation (off, 2x, 3x, 4x), frame cap, speed settings, window and Reflex. It remembers your last choice, asks
-  once for your game folder, and keeps everything in `%LOCALAPPDATA%\victory-nvidia-rt`.
+- **RT Launcher** (`RT Launcher.cmd`): a window with the seven graphics presets in one dropdown, and each setting
+  (console, resolution, DLSS mode, frame generation off/2x/3x/4x, frame cap, speed, window, Reflex) in a dropdown of
+  its own: changing one makes the preset Custom. The game folder is chosen with Windows' own folder picker and checked
+  (a folder one or two levels too high is fine); the performance report after each run is a toggle. It remembers your
+  last choice and keeps everything in `%LOCALAPPDATA%\victory-nvidia-rt`.
 - **Fitted to your PC**: it shows your graphics card (and its memory), processor and RAM, and fits the presets to the
   card: frame generation up to 4x on RTX 50, 2x on RTX 40, none on RTX 20/30, the game's own upscaler without an RTX
   card; it warns when graphics memory or RAM is low.
-- **W: warm-up**: every shader translated and every known pipeline made in the driver's cache before the game starts
+- **Precompile, then play**: every shader translated and every known pipeline made in the driver's cache before the game starts
   (NVIDIA's 32-lane waves, the game's own switches), so there is less stutter, with progress on screen. A new install
-  has no pipelines written down yet: W translates the shaders and says to play a while first. It goes on where it
+  has no pipelines written down yet: it translates the shaders, and says to play a while first. It goes on where it
   stopped.
 - **Borderless fullscreen with F11 / Alt+Enter**, both ways while playing; the picture stays 16:9 with black bars on a
   16:10 screen, and the taskbar steps aside.
 - **A sharp window on scaled displays**: the game's window is per-monitor DPI aware, so at 125% or 150% it is drawn at
   the screen's own pixels instead of being enlarged and blurred (`VICTORY_DPI_AWARE=0`: as before).
-- **Perf Logger** (`Perf Logger.cmd`, or **P** in the launcher for a report after every run): sums a run's
+- **Perf Logger** (`Perf Logger.cmd`, or the launcher's **Performance report** toggle for one after every run): sums a run's
   frame rates from the game's own log (the first minute left out) and uploads the report to this repository's
   `perf-reports` branch through the project's relay (no account needed). Only numbers, hardware names and settings, no paths or names.
 - **Discord status**: "Playing GTA VI" with the logo, the preset and the time played (`VICTORY_DISCORD=0`: off).
@@ -54,7 +56,7 @@ On this laptop the emulation itself is the limit at these settings (the card is 
 resolution adds little; frame generation is what doubles what you see.
 
 Known: some clothing glitches in the opening cutscene; the first minutes of a new preset stutter while its shaders are
-made (or run W first).
+made (or press Precompile, then play first).
 
 ---
 
