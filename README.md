@@ -4,7 +4,7 @@ Frame rates of VIctory-NVIDIA-RT on players' PCs, sent by **Perf Logger** (the R
 Rendered fps leave out the first minute of each run (shaders being made); *shown* adds frame generation.
 Build: the release the run was made with; ≈ marks a guess by date, for reports that do not name it.
 
-**5** runs from **2** PCs. Updated by itself when a report comes in.
+**6** runs from **3** PCs. Updated by itself when a report comes in.
 
 ## RTX 4070 Ti SUPER · AMD Ryzen 7 7800X3D 8-Core Processor · 47 GB RAM (desktop)
 
@@ -20,6 +20,12 @@ Build: the release the run was made with; ≈ marks a guess by date, for reports
 | Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
 |---|---|---|---|--:|--:|--:|--:|---|---|
 | 2026-11-27 | - | Recommended | Series X, 1440p, DLSS Performance, 2x FG | **17.3** | 11.6 | 34.6 | 57.7 | *test* | [details](runs/2026-11-27_1718_laptop-rtx-5070-laptop-gpu_recommended_1bc5b7.md) |
+
+## AMD Radeon RX 9060 XT · AMD Ryzen 7 5800X 8-Core Processor · 32 GB RAM (desktop)
+
+| Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
+|---|---|---|---|--:|--:|--:|--:|---|---|
+| 2026-12-01 | ≈[45aef8c](https://github.com/HelmXGaming/victory-fork/releases/tag/nvidia-rt-45aef8c) | Recommended | Series X, 1440p, no DLSS | **11.7** | 9.7 | 11.7 | 85.7 | Jason's House and around the Neighborhood | [details](runs/2026-12-01_0632_desktop-amd-radeon-rx-9060-xt_recommended_3bcec5.md) |
 
 ---
 
