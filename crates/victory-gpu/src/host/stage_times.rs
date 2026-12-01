@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-use super::panel::{Buffers, Shape};
+use super::textbox::{Buffers, Shape};
 use super::{Host, HostList};
 
 /// How often the rows change: the window each average is taken over.
@@ -400,7 +400,7 @@ impl Facts {
     fn now(fps: f64) -> Facts {
         let framegen = match crate::streamline::framegen_reading() {
             crate::streamline::FramegenReading::Off => None,
-            reading => Some(super::panel::generated(fps, reading)),
+            reading => Some(super::textbox::generated(fps, reading)),
         };
         let rays = rays_said(
             crate::pipeline::builder_asked(),
@@ -688,7 +688,7 @@ impl Readout {
         // Not the title's: the frame recorder leaves it out.
         #[cfg(feature = "diagnostics")]
         let _ours = crate::replay::record::unrecorded();
-        let scale = super::panel::scale(height);
+        let scale = super::textbox::scale(height);
         if self
             .buffers
             .as_ref()
@@ -707,11 +707,11 @@ impl Readout {
             buffers.write(&self.lines, &[]);
         }
         let top = if super::panel::shown().load(Ordering::Relaxed) {
-            super::panel::panel_high(scale)
+            super::panel::bottom(height)
         } else {
             super::menu::corner_high()
         };
-        let high = super::panel::lines_high(self.lines.len() as u32, scale);
+        let high = super::textbox::lines_high(self.lines.len() as u32, scale);
         buffers.copy_high(&list.list, back, (0, top), (width, height), high);
         self.cost += began.elapsed();
     }
@@ -858,7 +858,7 @@ mod tests {
 
     fn facts() -> Facts {
         Facts {
-            framegen: Some(super::super::panel::generated(
+            framegen: Some(super::super::textbox::generated(
                 30.0,
                 crate::streamline::FramegenReading::Dlss(Some(2)),
             )),

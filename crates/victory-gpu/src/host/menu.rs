@@ -42,12 +42,15 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-use super::font::{colours, glyph};
+use super::font::{Canvas, bpp, glyph, theme};
 use crate::keybinds::{self, BINDS};
 use super::{Host, HostList, transition};
 
+#[cfg(test)]
 const GLYPH: (u32, u32) = (5, 7);
+#[cfg(test)]
 const CELL: (u32, u32) = (6, 9);
+#[cfg(test)]
 const SELECTION_MARKER: [u8; GLYPH.1 as usize] = [
     0b10000, 0b11000, 0b11110, 0b11111, 0b11110, 0b11000, 0b10000,
 ];
@@ -56,6 +59,7 @@ const COLUMNS: u32 = 60;
 /// blank, what the line picked does (`ABOUT`, else blank), a note and the
 /// repository's link.
 const ROWS: usize = 20;
+#[cfg(test)]
 const LINES: u32 = ROWS as u32 + 9;
 /// The action that preloads shaders, and what is said of it while it is picked.
 const PRELOAD: usize = 2;
@@ -94,7 +98,9 @@ const ABOUT_IMPORT: [&str; 3] = [
     "PICK IT FROM THE LIST. YOUR GAME SETTINGS ARE KEPT.",
 ];
 /// The list IMPORT SAVE opens: the saves in `Saves`, then a line back to the settings.
+#[cfg(test)]
 const PICK_TITLE: &str = "IMPORT SAVE                       ESC GOES BACK";
+#[cfg(test)]
 const PICK_HELP: &str = "UP/DOWN PICK  ENTER TWICE IMPORTS IT";
 const PICK_NONE: &str = "  NONE YET: PUT A SAVE ZIP INTO SAVES IN THE GAME FOLDER";
 const PICK_BACK: &str = "BACK TO THE SETTINGS";
@@ -171,6 +177,7 @@ const ABOUT_S_RES: [&str; 3] = [
 const CONFIRM_PRELOAD: &str = "ENTER AGAIN: SAVE, CLOSE THE GAME AND PRELOAD";
 /// The last line of the box: where this build comes from.
 const REPO: &str = "GITHUB.COM/TRUSTNO1-CODER/VICTORY-NVIDIA";
+#[cfg(test)]
 const RIM: u32 = 4;
 const UPLOADS: usize = 4;
 
@@ -737,7 +744,9 @@ const ACTIONS: [&str; 8] = [
 /// The row that opens the mouse-and-keyboard bindings page (`binds`); the
 /// stand-in pad's own keys are [`BINDS`]' rows.
 const BINDS_PAGE: &str = "VICTORY_MENU_KEY_BINDINGS";
+#[cfg(test)]
 const BINDS_TITLE: &str = "KEY BINDINGS                      ESC GOES BACK";
+#[cfg(test)]
 const BINDS_HELP: &str = "UP/DOWN PICK  ENTER, THEN A KEY OR MOUSE BUTTON";
 const BINDS_BACK: &str = "BACK TO THE SETTINGS";
 const BINDS_OFF: &str = "TURN ON MOUSE AND KEYBOARD AND RESTART FIRST";
@@ -1045,11 +1054,13 @@ fn watch_keys() {
     });
 }
 
-/// The box's size in pixels.
+/// The text box's size in pixels (the lines' old picture, kept for tests of the lines).
+#[cfg(test)]
 const fn size(scale: u32) -> (u32, u32) {
     ((COLUMNS * CELL.0 + 2 * RIM) * scale, (LINES * CELL.1 + 2 * RIM) * scale)
 }
 
+#[cfg(test)]
 fn lit(lines: &[String], x: u32, y: u32) -> bool {
     let (Some(x), Some(y)) = (x.checked_sub(RIM), y.checked_sub(RIM)) else {
         return false;
@@ -1065,6 +1076,7 @@ fn lit(lines: &[String], x: u32, y: u32) -> bool {
     (bitmap[(y % CELL.1) as usize] >> (GLYPH.0 - 1 - x % CELL.0)) & 1 != 0
 }
 
+#[cfg(test)]
 fn painted(lines: &[String], scale: u32, colours: [&[u8]; 2], pitch: usize) -> Vec<u8> {
     let (width, height) = size(scale);
     let bytes = colours[0].len();
@@ -1085,9 +1097,39 @@ fn painted(lines: &[String], scale: u32, colours: [&[u8]; 2], pitch: usize) -> V
     out
 }
 
+/// The size of the menu's text, as a percentage of its size at 1080 lines (`VICTORY_UI_PCT`
+/// names one, 50 or more): the menu and the corner box are drawn at the picture's own size, in
+/// anti-aliased Segoe UI and Consolas (trustno1-coder/VIctory-NVIDIA 3bde49236).
+fn scale_pct(height: u32) -> u32 {
+    std::env::var("VICTORY_UI_PCT").ok().and_then(|v| v.parse::<u32>().ok()).filter(|&s| s >= 50).unwrap_or_else(|| ((height * 117) / 1080).clamp(95, 275))
+}
+
+/// `base` pixels at `pct` percent.
+#[inline]
+fn s(base: u32, pct: u32) -> u32 {
+    ((base * pct) + 50) / 100
+}
+
+/// The menu's box.
+fn menu_size(pct: u32) -> (u32, u32) {
+    (s(676, pct).max(490), s(592, pct).max(416))
+}
+
+/// The corner box for `lines` lines: as wide as its widest line needs, at least
+/// [`PILL_MIN`] wide, and never wider than the menu's box (the buffer it is drawn in).
+const PILL_MIN: u32 = 220;
+fn pill_size(pct: u32, width: u32, lines: u32) -> (u32, u32) {
+    let (most_w, most_h) = menu_size(pct);
+    let w = width.max(s(PILL_MIN, pct).max(160)).min(most_w);
+    let h = (s(9, pct) + lines.max(1) * s(19, pct)).max(24).min(most_h);
+    (w, h)
+}
+
 struct Buffers {
     format: DXGI_FORMAT,
-    scale: u32,
+    pct: u32,
+    width: u32,
+    height: u32,
     pitch: u32,
     uploads: Vec<(ID3D12Resource, *mut u8)>,
     card: ID3D12Resource,
@@ -1102,9 +1144,9 @@ struct Buffers {
 unsafe impl Send for Buffers {}
 
 impl Buffers {
-    fn new(host: &Host, format: DXGI_FORMAT, scale: u32) -> Option<Buffers> {
-        let (width, height) = size(scale);
-        let pitch = (width * colours(format)?[0].len() as u32).next_multiple_of(256);
+    fn new(host: &Host, format: DXGI_FORMAT, pct: u32) -> Option<Buffers> {
+        let (width, height) = menu_size(pct);
+        let pitch = (width * bpp(format)?).next_multiple_of(256);
         let bytes = u64::from(pitch) * u64::from(height);
         let uploads = (0..UPLOADS).map(|_| host.upload_buffer(bytes)).collect::<Option<Vec<_>>>()?;
         let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
@@ -1125,12 +1167,11 @@ impl Buffers {
                 .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut card)
                 .ok()?;
         }
-        Some(Buffers { format, scale, pitch, uploads, card: card?, turn: 0, fresh: false, used: false })
+        Some(Buffers { format, pct, width, height, pitch, uploads, card: card?, turn: 0, fresh: false, used: false })
     }
 
-    fn write(&mut self, lines: &[String]) {
-        let Some(colours) = colours(self.format) else { return };
-        let picture = painted(lines, self.scale, colours, self.pitch as usize);
+    /// A picture of the buffer's size and pitch, for the card to take at the next draw.
+    fn upload(&mut self, picture: Vec<u8>) {
         self.turn = (self.turn + 1) % UPLOADS;
         // SAFETY: a mapped upload buffer of the picture's size, which the card read frames ago.
         unsafe { std::ptr::copy_nonoverlapping(picture.as_ptr(), self.uploads[self.turn].1, picture.len()) };
@@ -1236,10 +1277,12 @@ impl Menu {
         }
     }
 
+    #[cfg(test)]
     fn lines(&self) -> Vec<String> {
         self.lines_with_streamline(std::env::var_os("VICTORY_STREAMLINE_DIR").is_some())
     }
 
+    #[cfg(test)]
     fn lines_with_streamline(&self, streamline_configured: bool) -> Vec<String> {
         if self.picking {
             return self.pick_lines();
@@ -1279,9 +1322,19 @@ impl Menu {
             out.push(String::new());
         }
         out.push(String::new());
+        let about = self.about(streamline_configured);
+        // (each fits by its test; cut all the same, so a line never runs out of the box)
+        out.extend(about.into_iter().map(|l| l.chars().take(COLUMNS as usize).collect::<String>()));
+        out.push(if self.note.is_empty() { "* = CHANGED: APPLIES AT THE NEXT START UNLESS LIVE".to_owned() } else { self.note.chars().take(COLUMNS as usize).collect() });
+        out.push(REPO.to_owned());
+        out
+    }
+
+    /// The three lines under the settings: what the row picked does.
+    fn about(&self, streamline_configured: bool) -> [String; 3] {
         // The HDR rows say the run's HDR state (`crate::hdr::about`), read at each repaint, so it
         // is the state of the swap chain as it answered last.
-        let about: [String; 3] = if ITEMS.get(self.at).is_some_and(|i| HDR_ROWS.contains(&i.var)) {
+        if ITEMS.get(self.at).is_some_and(|i| HDR_ROWS.contains(&i.var)) {
             crate::hdr::about()
         } else {
             (if self.at == ACTS + PRELOAD {
@@ -1321,15 +1374,11 @@ impl Menu {
                 ITEMS.get(self.at).map_or([""; 3], |i| about_item(i.var))
             })
             .map(String::from)
-        };
-        // (each fits by its test; cut all the same, so a line never runs out of the box)
-        out.extend(about.into_iter().map(|l| l.chars().take(COLUMNS as usize).collect::<String>()));
-        out.push(if self.note.is_empty() { "* = CHANGED: APPLIES AT THE NEXT START UNLESS LIVE".to_owned() } else { self.note.chars().take(COLUMNS as usize).collect() });
-        out.push(REPO.to_owned());
-        out
+        }
     }
 
     /// The list KEY BINDINGS opens, in the box's lines.
+    #[cfg(test)]
     fn bind_lines(&self, b: &binds::Binds) -> Vec<String> {
         let mut out = vec![BINDS_TITLE.to_owned(), BINDS_HELP.to_owned(), String::new()];
         let total = binds::ROWS.len() + 1;
@@ -1355,6 +1404,219 @@ impl Menu {
         out
     }
 
+    /// The menu as a picture of the buffer's size: the open page's title and help, its rows
+    /// (the one picked lit, with a pink mark), and under them what the row picked does, the
+    /// note and the project's address. The pages, rows and texts are those of [`Self::lines`].
+    fn render_menu(&self, width: u32, height: u32, pct: u32, format: DXGI_FORMAT, pitch: usize) -> Option<Vec<u8>> {
+        let mut c = Canvas::new(width, height)?;
+        let border = (pct / 100).max(1);
+        let bar_h = s(3, pct).max(2);
+        let pad_x = s(16, pct) as i32;
+        let shadow = (pct / 110).max(1) as i32;
+        c.clear(theme::BG);
+        c.stroke_border(border, theme::BORDER);
+        c.top_gradient_bar(bar_h, theme::PINK, theme::CYAN);
+
+        let hdr_y = (bar_h + s(10, pct)) as i32;
+        let div1_y = bar_h + s(51, pct);
+        let row_h = s(21, pct) as i32;
+        let f_row = s(13, pct) as i32;
+        let f_tag = s(11, pct) as i32;
+        let footer_y = height.saturating_sub(s(94, pct));
+        let f_foot = s(11, pct) as i32;
+        let val_x = s(366, pct) as i32;
+        let lit = |c: &mut Canvas, y: i32| {
+            let ry0 = (y - s(2, pct) as i32).max(0) as u32;
+            let ry1 = (y + row_h - s(3, pct) as i32).max(0) as u32;
+            c.fill_rect(s(10, pct), ry0, width.saturating_sub(s(10, pct)), ry1, theme::ROW_HI);
+            c.fill_rect(s(10, pct), ry0, s(13, pct), ry1, theme::PINK);
+        };
+        let header = |c: &mut Canvas, title: &str, right: &str, help: &str| {
+            c.text(pad_x, hdr_y, title, "Segoe UI", s(17, pct) as i32, true, theme::TEXT, shadow);
+            c.text_right(width as i32 - pad_x, hdr_y + s(3, pct) as i32, right, "Consolas", s(12, pct) as i32, false, theme::MUTED, shadow);
+            c.text(pad_x, hdr_y + s(23, pct) as i32, help, "Consolas", s(11, pct) as i32, false, theme::MUTED, shadow);
+            c.fill_rect(pad_x as u32, div1_y, width.saturating_sub(pad_x as u32), div1_y + border, theme::DIVIDER);
+        };
+        let footer = |c: &mut Canvas, about: &[String], about_col, note: &str| {
+            c.fill_rect(pad_x as u32, footer_y, width.saturating_sub(pad_x as u32), footer_y + border, theme::DIVIDER);
+            let mut fy = (footer_y + s(7, pct)) as i32;
+            for line in about {
+                if !line.is_empty() {
+                    c.text(pad_x, fy, line, "Consolas", f_foot, false, about_col, shadow);
+                }
+                fy += s(14, pct) as i32;
+            }
+            c.text(pad_x, fy, note, "Consolas", f_foot, false, theme::AMBER, shadow);
+            c.text(pad_x, fy + s(16, pct) as i32, REPO, "Consolas", f_foot, false, theme::MUTED, shadow);
+        };
+        let note_or = |default: &str| if self.note.is_empty() { default.to_owned() } else { self.note.clone() };
+
+        // 1. IMPORT SAVE: the saves in Saves, then the line back.
+        if self.picking {
+            let (right, help) = if crate::settings_pad_mode() != crate::SettingsPadMode::Off {
+                ("ESC / B: BACK", "UP/DOWN PICK   ENTER OR A TWICE TO IMPORT")
+            } else {
+                ("ESC: BACK", "UP/DOWN PICK   ENTER TWICE IMPORTS IT")
+            };
+            header(&mut c, "IMPORT SAVE", right, help);
+            let mut y = (div1_y + s(8, pct)) as i32;
+            let mut avail = ROWS;
+            if self.imports.is_empty() {
+                c.text(s(22, pct) as i32, y, PICK_NONE.trim(), "Consolas", f_row, false, theme::AMBER, shadow);
+                y += row_h;
+                avail = ROWS.saturating_sub(1);
+            }
+            let total = self.imports.len() + 1;
+            let first = self.import_at.saturating_sub(avail / 2).min(total.saturating_sub(avail));
+            for row in first..(first + avail).min(total) {
+                let selected = row == self.import_at;
+                if selected {
+                    lit(&mut c, y);
+                }
+                let (name, col) = match self.imports.get(row) {
+                    Some(n) => (shown_name(n), if selected { theme::CYAN } else { theme::TEXT }),
+                    None => (PICK_BACK.to_owned(), theme::PINK),
+                };
+                c.text(s(22, pct) as i32, y, &name, "Consolas", f_row, selected, col, shadow);
+                y += row_h;
+            }
+            let about: Vec<String> = ABOUT_PICK.iter().map(|l| (*l).to_owned()).collect();
+            footer(&mut c, &about, theme::CYAN, &note_or(&format!("{} IN SAVES", self.imports.len())));
+            return c.pack(format, pitch);
+        }
+
+        // 2. KEY BINDINGS (the controller's buttons on keys and mouse).
+        if let Some(b) = &self.binds {
+            header(&mut c, "KEY BINDINGS", "ESC: BACK", "UP/DOWN PICK   ENTER, THEN A KEY OR MOUSE BUTTON");
+            let mut y = (div1_y + s(8, pct)) as i32;
+            let total = binds::ROWS.len() + 1;
+            let first = b.at.saturating_sub(ROWS / 2).min(total.saturating_sub(ROWS));
+            for row in first..(first + ROWS).min(total) {
+                let selected = row == b.at;
+                if selected {
+                    lit(&mut c, y);
+                }
+                match binds::ROWS.get(row) {
+                    Some((name, label)) => {
+                        let value = b.value(name);
+                        let shown = if value.is_empty() { "NONE".to_owned() } else { value.to_ascii_uppercase() };
+                        c.text(s(22, pct) as i32, y, label, "Consolas", f_row, selected, if selected { theme::TEXT } else { theme::LABEL }, shadow);
+                        c.text(val_x, y, &shown, "Consolas", f_row, selected, if shown == "NONE" { theme::MUTED } else { theme::CYAN }, shadow);
+                    }
+                    None => c.text(s(22, pct) as i32, y, BINDS_BACK, "Consolas", f_row, true, theme::PINK, shadow),
+                }
+                y += row_h;
+            }
+            let about: Vec<String> = ABOUT_BINDS.iter().map(|l| (*l).to_owned()).collect();
+            footer(&mut c, &about, theme::CYAN, &note_or("SAVED TO BINDINGS.INI AT ONCE"));
+            return c.pack(format, pitch);
+        }
+
+        // 3. The settings, the keys and the actions.
+        let (close_hint, help) = match crate::settings_pad_mode() {
+            crate::SettingsPadMode::StickShortcut => ("F1 / ESC / L3+R3 / B", "D-PAD/ARROWS PICK OR CHANGE   A/ENTER SELECTS"),
+            crate::SettingsPadMode::MenuOnly => ("F1 / ESC / B: CLOSE", "D-PAD/ARROWS PICK OR CHANGE   A/ENTER SELECTS"),
+            crate::SettingsPadMode::Off => ("F1 / ESC: CLOSE", "UP/DOWN PICK   LEFT/RIGHT CHANGE   ENTER DOES IT"),
+        };
+        header(&mut c, "SETTINGS", close_hint, help);
+        // The build's label beside the title.
+        let tag_x = pad_x + s(94, pct) as i32;
+        c.text(tag_x, hdr_y + s(4, pct) as i32, "HXG BUILD", "Segoe UI", s(12, pct) as i32, true, theme::PINK, shadow);
+
+        let rows = self.rows();
+        let total = rows.len();
+        let at = rows.iter().position(|r| *r == self.at).unwrap_or(0);
+        let first = at.saturating_sub(ROWS / 2).min(total.saturating_sub(ROWS));
+        let mut y = (div1_y + s(8, pct)) as i32;
+        for &row in &rows[first..(first + ROWS).min(total)] {
+            let selected = row == self.at;
+            if selected {
+                lit(&mut c, y);
+            }
+            let label_col = if selected { theme::TEXT } else { theme::LABEL };
+            // A row with a value: its label, its value between arrows, and LIVE / * at the right.
+            let valued = |c: &mut Canvas, label: &str, shown: &str, changed: bool, is_live: bool| {
+                c.text(s(22, pct) as i32, y, label, "Consolas", f_row, selected, label_col, shadow);
+                let val_col = match shown {
+                    "ON" | "2X" | "3X" | "4X" | "5X" | "6X (MOST)" => theme::MINT,
+                    "OFF" | "0% (OFF)" | "NOT SET" | "NONE" => theme::MUTED,
+                    "PRESS A KEY" => theme::AMBER,
+                    _ => theme::CYAN,
+                };
+                c.text(val_x, y, &format!("< {shown} >"), "Consolas", f_row, selected, val_col, shadow);
+                let tag = match (changed, is_live) {
+                    (true, true) => "*LIVE",
+                    (true, false) => "*",
+                    (false, true) => "LIVE",
+                    (false, false) => "",
+                };
+                if !tag.is_empty() {
+                    let tag_col = if changed { theme::AMBER } else { theme::MINT };
+                    c.text_right(width as i32 - pad_x, y + s(2, pct) as i32, tag, "Consolas", f_tag, true, tag_col, shadow);
+                }
+            };
+            if let Some(item) = ITEMS.get(row) {
+                let value = &self.values[row];
+                valued(&mut c, item.label, &shown_value(item, value), *value != self.started[row], live(item));
+            } else if let Some(j) = bind_at(row) {
+                // the keys apply at once, so they are always live
+                let shown = if self.capturing == Some(j) { "PRESS A KEY".to_owned() } else { keybinds::name(bound_key(j, &self.values[row])) };
+                valued(&mut c, BINDS[j].label, &shown, self.values[row] != self.started[row], true);
+            } else {
+                let act = row - ACTS;
+                let act_col = if act == 0 || act == ACTIONS.len() - 1 {
+                    theme::PINK
+                } else if act == 1 || act == EXPORT || act == IMPORT || act == PRELOAD {
+                    theme::CYAN
+                } else if act == CLEAR || act == RESET {
+                    theme::AMBER
+                } else if selected {
+                    theme::TEXT
+                } else {
+                    theme::LABEL
+                };
+                c.text(s(22, pct) as i32, y, ACTIONS[act], "Consolas", f_row, true, act_col, shadow);
+            }
+            y += row_h;
+        }
+        let about = self.about(std::env::var_os("VICTORY_STREAMLINE_DIR").is_some());
+        let about_col = if self.at == ACTS + CLEAR || self.at == ACTS + RESET || ITEMS.get(self.at).is_some_and(|i| i.var == MFG || i.var == FORCE_MFG) {
+            theme::AMBER
+        } else {
+            theme::CYAN
+        };
+        footer(&mut c, &about, about_col, &note_or("* = CHANGED: APPLIES AT THE NEXT START UNLESS LIVE"));
+        c.pack(format, pitch)
+    }
+
+    /// The corner box while the menu is closed: the frame-rate line and the lines under it,
+    /// with the menu's gradient on top. `(width, height)` is the box ([`pill_size`]).
+    fn render_pill(lines: &[&str], (bw, bh): (u32, u32), (pw, ph): (u32, u32), pct: u32, format: DXGI_FORMAT, pitch: usize) -> Option<Vec<u8>> {
+        let mut c = Canvas::new(bw, bh)?;
+        let border = (pct / 100).max(1);
+        let bar_h = s(2, pct).max(2);
+        let shadow = (pct / 110).max(1) as i32;
+        c.clear(theme::BG);
+        c.fill_rect(0, 0, pw, border, theme::BORDER);
+        c.fill_rect(0, ph.saturating_sub(border), pw, ph, theme::BORDER);
+        c.fill_rect(0, 0, border, ph, theme::BORDER);
+        c.fill_rect(pw.saturating_sub(border), 0, pw, ph, theme::BORDER);
+        let span = pw.saturating_sub(1).max(1) as f32;
+        for x in 0..pw {
+            let t = x as f32 / span;
+            let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+            c.fill_rect(x, 0, x + 1, bar_h, (mix(theme::PINK.0, theme::CYAN.0), mix(theme::PINK.1, theme::CYAN.1), mix(theme::PINK.2, theme::CYAN.2)));
+        }
+        let mut y = (bar_h + s(4, pct)) as i32;
+        for (k, line) in lines.iter().enumerate() {
+            // the frame rate first and bold, the lines under it (shaders, loading) quieter
+            let (size, bold, col) = if k == 0 { (s(14, pct), true, theme::CYAN) } else { (s(12, pct), false, theme::LABEL) };
+            c.text(s(10, pct) as i32, y, line, "Consolas", size as i32, bold, col, shadow);
+            y += s(19, pct) as i32;
+        }
+        c.pack(format, pitch)
+    }
+
     /// While a binding waits for its key: the key or button pressed is written.
     fn hear_binding(&mut self) {
         let Some(b) = self.binds.as_mut() else { return };
@@ -1367,6 +1629,7 @@ impl Menu {
     }
 
     /// The list IMPORT SAVE opens, in the box's lines.
+    #[cfg(test)]
     fn pick_lines(&self) -> Vec<String> {
         let (title, help) = if crate::settings_pad_mode() != crate::SettingsPadMode::Off {
             ("IMPORT SAVE                 ESC OR B/CIRCLE GOES BACK", "UP/DOWN PICK   ENTER OR A/CROSS TWICE TO IMPORT")
@@ -1929,10 +2192,10 @@ impl Menu {
         // Our own copies are not part of a recorded frame (the recorder is in diagnostics builds).
         #[cfg(feature = "diagnostics")]
         let _ours = crate::replay::record::unrecorded();
-        let scale = (height / 540).max(1);
-        if self.buffers.as_ref().is_none_or(|b| (b.format, b.scale) != (format, scale)) {
+        let pct = scale_pct(height);
+        if self.buffers.as_ref().is_none_or(|b| (b.format, b.pct) != (format, pct)) {
             std::mem::forget(self.buffers.take());
-            self.buffers = Buffers::new(host, format, scale);
+            self.buffers = Buffers::new(host, format, pct);
             self.failed = self.buffers.is_none();
             self.changed = true;
         }
@@ -1940,31 +2203,40 @@ impl Menu {
             self.painted = line.clone();
             self.changed = true;
         }
-        // (the corner line may hold a second line, split at its newline)
-        let lines = if self.changed {
-            Some(line.as_ref().map_or_else(|| self.lines(), |l| l.split('\n').map(String::from).collect()))
+        let Some((bw, bh, bpitch)) = self.buffers.as_ref().map(|b| (b.width, b.height, b.pitch as usize)) else { return None };
+        // The corner box: as wide as its widest line in Consolas at the bold size.
+        let corner: Option<(Vec<&str>, (u32, u32))> = line.as_deref().map(|l| {
+            let lines: Vec<&str> = l.split('\n').collect();
+            let widest = lines.iter().map(|t| t.chars().count()).max().unwrap_or(0) as u32;
+            let text_w = s(10, pct) * 2 + widest * s(9, pct);
+            let size = pill_size(pct, text_w, lines.len() as u32);
+            (lines, size)
+        });
+        let picture = if self.changed {
+            self.changed = false;
+            match &corner {
+                Some((lines, size)) => Self::render_pill(lines, (bw, bh), *size, pct, format, bpitch),
+                None => self.render_menu(bw, bh, pct, format, bpitch),
+            }
         } else {
             None
         };
         let Some(buffers) = &mut self.buffers else { return None };
-        if let Some(lines) = lines {
-            self.changed = false;
-            buffers.write(&lines);
+        if let Some(p) = picture {
+            buffers.upload(p);
         }
-        // The whole box in the middle, or of it the first line's part in the corner.
-        let (w, h) = match &line {
-            Some(l) => {
-                // as wide as its longest line, as tall as its lines
-                let widest = l.split('\n').map(str::len).max().unwrap_or(0) as u32;
-                let rows = l.split('\n').count() as u32;
-                ((widest * CELL.0 + 2 * RIM) * scale, (rows * CELL.1 + 2 * RIM) * scale)
-            }
-            None => size(scale),
-        };
+        // The whole box in the middle, or the corner box at a small margin.
+        let (w, h) = corner.as_ref().map_or((buffers.width, buffers.height), |(_, size)| *size);
         let (w, h) = (w.min(width), h.min(height));
-        let (x, y) = if line.is_some() { (0, 0) } else { ((width - w) / 2, (height - h) / 2) };
+        let margin = s(10, pct);
+        let (x, y) = if line.is_some() {
+            (margin.min(width.saturating_sub(w)), margin.min(height.saturating_sub(h)))
+        } else {
+            ((width - w) / 2, (height - h) / 2)
+        };
         if line.is_some() {
-            CORNER_HIGH.store(h, Ordering::Relaxed);
+            // (the stage times go under it, so its bottom edge)
+            CORNER_HIGH.store(y + h, Ordering::Relaxed);
         }
         let list = &list.list;
         // SAFETY: an open list and live resources; the box lies within both.
@@ -1982,7 +2254,7 @@ impl Menu {
                 Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
                     PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                         Offset: 0,
-                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: size(scale).0, Height: size(scale).1, Depth: 1, RowPitch: buffers.pitch },
+                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: buffers.width, Height: buffers.height, Depth: 1, RowPitch: buffers.pitch },
                     },
                 },
             };
@@ -1994,7 +2266,8 @@ impl Menu {
             let part = D3D12_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
             list.CopyTextureRegion(&to, x, y, 0, &from, Some(&part));
         }
-        line.is_some().then_some((w, h))
+        // (the box's far corner, so the present watch leaves all of it out)
+        line.is_some().then_some((x + w, y + h))
     }
 }
 
@@ -2757,5 +3030,56 @@ mod tests {
         assert_eq!(Then::Play.switch(), "");
         assert_eq!(Then::Preload.switch(), "$env:VICTORY_PRELOAD='1'; ");
         assert_eq!(Then::ClearShaders.switch(), "$env:VICTORY_CLEAR_SHADERS='1'; ");
+    }
+
+    /// The menu and the corner box drawn as they are in the game, at 1080 and 2160 lines.
+    /// With `VICTORY_MENU_SHOT=<folder>` the pictures are written there as .bmp files to look at.
+    #[test]
+    fn the_menu_and_the_corner_box_are_drawn() {
+        let mut menu = Menu { values: ITEMS.iter().map(|i| i.values[0].0.to_owned()).chain(BINDS.iter().map(|_| String::new())).collect(), started: Vec::new(), at: 2, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None, capturing: None };
+        menu.started = menu.values.clone();
+        // one row changed, so its * shows
+        menu.values[3] = ITEMS[3].values.get(1).map_or(String::new(), |v| v.0.to_owned());
+        let shots = std::env::var_os("VICTORY_MENU_SHOT").map(std::path::PathBuf::from);
+        let format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        for height in [1080u32, 2160] {
+            let pct = scale_pct(height);
+            let (w, h) = menu_size(pct);
+            let pitch = (w * 4).next_multiple_of(256) as usize;
+            let pictures = [
+                ("menu", menu.render_menu(w, h, pct, format, pitch)),
+                ("corner", Menu::render_pill(&["FPS: 21.4  FG: 85.6", "SHADERS: 312"], (w, h), pill_size(pct, s(10, pct) * 2 + 19 * s(9, pct), 2), pct, format, pitch)),
+            ];
+            for (name, picture) in pictures {
+                let picture = picture.expect("drawn");
+                assert_eq!(picture.len(), pitch * h as usize);
+                // not one colour: something was drawn
+                assert!(picture.chunks(4).any(|p| p != &picture[0..4]));
+                if let Some(dir) = &shots {
+                    write_bmp(&dir.join(format!("{name}-{height}.bmp")), w, h, pitch, &picture);
+                }
+            }
+        }
+    }
+
+    /// A 32-bit .bmp of a B8G8R8A8 picture (rows bottom up).
+    fn write_bmp(path: &std::path::Path, w: u32, h: u32, pitch: usize, picture: &[u8]) {
+        let row = w as usize * 4;
+        let mut out = Vec::with_capacity(54 + row * h as usize);
+        let size = (54 + row * h as usize) as u32;
+        out.extend_from_slice(b"BM");
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&54u32.to_le_bytes());
+        out.extend_from_slice(&40u32.to_le_bytes());
+        out.extend_from_slice(&(w as i32).to_le_bytes());
+        out.extend_from_slice(&(h as i32).to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        out.extend_from_slice(&[0; 24]);
+        for y in (0..h as usize).rev() {
+            out.extend_from_slice(&picture[y * pitch..y * pitch + row]);
+        }
+        std::fs::write(path, out).unwrap();
     }
 }
