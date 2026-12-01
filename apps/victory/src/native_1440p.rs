@@ -40,6 +40,69 @@ const SCANOUT_RESERVATION: u32 = 0x0247_ad4a;
 const TEMPORAL_SCALE: u32 = 0x028f_1e7e;
 const UI_VIEWPORT_LOAD: u32 = 0x0580_48d4;
 
+// ---- The interface's size at the 2560x1440 output ----
+//
+// From trustno1-coder's VIctory-NVIDIA (01e35e485 and 0c0d46623, GPL-3.0-or-later),
+// which this tree's base had left out: there the menus, the HUD and the pause map were
+// laid out on a 2560x1440 stage with their 4K-sized content, 1.5 times too large.
+//
+// Series S's preset sets three video settings: the legacy UI flag (1), the legacy UI
+// size (3840x2160) and the output size. With them the title lays its UI and pause map
+// out on the 3840x2160 size they are authored for and scales them onto the output.
+// Series X's preset has the flag at 0 and no legacy size. At the 16:9 output those three
+// are written into the title's settings each time they are stored, and the UI pool holds
+// the two legacy surfaces besides the two 2560x1440 targets. (Not on the wide outputs:
+// their UI targets are not known to follow the output, and a pool of another size stops
+// the title at its leftover check.)
+const LEGACY_UI_WIDTH: u32 = 3840;
+const LEGACY_UI_HEIGHT: u32 = 2160;
+/// The settings collection's copy (`0x1D70750`), which every settings store goes
+/// through: its last store of the video block and the `vzeroupper` after it (11 bytes).
+/// The video settings start at collection `+0x450`, so the legacy UI flag is at `+0x638`,
+/// the legacy UI size at `+0x63C/+0x640` and the output size at `+0x654/+0x658`.
+const SETTINGS_COPY: u32 = 0x01d7_0b98;
+const STOCK_SETTINGS_COPY: &str = "9d8829e6720f7624fd7004b8905ccfd6e1d9c6610ec186100f8350e091344038";
+const SETTINGS_COPY_LEN: usize = 11;
+/// Padding (`int3`, 60 bytes from `0x55FF284`) between two functions, inside the mapped code.
+const SETTINGS_CAVE: u32 = 0x055f_f285;
+const SETTINGS_CAVE_LEN: usize = 59;
+
+/// Our code for the cave: the copy's store (as `vmovdqu`, the same store), then the
+/// three settings as Series S has them, with an output of `output`, and the jump back
+/// after the patched site.
+fn settings_cave_bytes(output: (u32, u32)) -> Result<Vec<u8>> {
+    let pair = |w: u32, h: u32| (u64::from(h) << 32 | u64::from(w)).to_le_bytes();
+    let mut cave = Vec::with_capacity(SETTINGS_CAVE_LEN);
+    cave.extend_from_slice(&[0xc5, 0xfe, 0x7f, 0x86, 0x38, 0x06, 0, 0]); // vmovdqu [rsi+0x638], ymm0
+    cave.extend_from_slice(&[0xc6, 0x86, 0x38, 0x06, 0, 0, 0x01]); // mov byte [rsi+0x638], 1
+    cave.extend_from_slice(&[0x48, 0xb8]); // mov rax, legacy size
+    cave.extend_from_slice(&pair(LEGACY_UI_WIDTH, LEGACY_UI_HEIGHT));
+    cave.extend_from_slice(&[0x48, 0x89, 0x86, 0x3c, 0x06, 0, 0]); // mov [rsi+0x63c], rax
+    cave.extend_from_slice(&[0x48, 0xb8]); // mov rax, output size
+    cave.extend_from_slice(&pair(output.0, output.1));
+    cave.extend_from_slice(&[0x48, 0x89, 0x86, 0x54, 0x06, 0, 0]); // mov [rsi+0x654], rax
+    cave.extend_from_slice(&[0xc5, 0xf8, 0x77]); // vzeroupper
+    let back = i64::from(SETTINGS_COPY) + SETTINGS_COPY_LEN as i64 - (i64::from(SETTINGS_CAVE) + cave.len() as i64 + 5);
+    cave.push(0xe9); // jmp back
+    cave.extend_from_slice(&i32::try_from(back)?.to_le_bytes());
+    ensure!(cave.len() <= SETTINGS_CAVE_LEN, "settings cave code too long");
+    Ok(cave)
+}
+
+/// `jmp cave` and NOPs over the copy's last store.
+fn settings_copy_bytes() -> Result<[u8; SETTINGS_COPY_LEN]> {
+    let mut site = [0x90; SETTINGS_COPY_LEN];
+    site[0] = 0xe9;
+    let to = i64::from(SETTINGS_CAVE) - (i64::from(SETTINGS_COPY) + 5);
+    site[1..5].copy_from_slice(&i32::try_from(to)?.to_le_bytes());
+    Ok(site)
+}
+
+/// `VICTORY_UI_SCALE_FIX=0`: the interface as before this fix (laid out on the output).
+fn ui_scale_fix() -> bool {
+    std::env::var("VICTORY_UI_SCALE_FIX").as_deref() != Ok("0")
+}
+
 /// A display wider than 16:9 asked for with `VICTORY_DISPLAY_WIDE=WxH`
 /// (5120x1440 for a 32:9 one): the size the output is patched to in place
 /// of 2560x1440, so that the title's own camera, its culling, its motion
@@ -96,21 +159,18 @@ pub(super) fn prepare_sized(image: &mut PreparedImage, output: (u32, u32), rende
     mode[..4].copy_from_slice(&width.to_le_bytes());
     mode[4..8].copy_from_slice(&height.to_le_bytes());
 
-    // Two 64 KiB-aligned, tiled RGBA8 scanout buffers. The reservation is
-    // rounded to 2 MiB, matching the title's allocation check.
-    let texture = Texture::new(&TextureDesc {
-        dimension: Dimension::Tex2d,
-        width,
-        height,
-        depth_or_array: 1,
-        mips: 1,
-        format: 28,
-        samples: 1,
-        swizzle: Swizzle::SW_64KB_D_X,
-    })
-    .map_err(|error| anyhow::anyhow!("1440p scanout layout: {error:?}"))?;
-    let pool_size =
-        u32::try_from((texture.size.next_multiple_of(64 * 1024) * 2).next_multiple_of(2 << 20))?;
+    // The interface laid out at its own 3840x2160 size and scaled onto the output, as on
+    // Series S (above): at the 16:9 output only.
+    let legacy_ui = (width, height) == (WIDTH, HEIGHT) && ui_scale_fix();
+
+    // Two 64 KiB-aligned, tiled RGBA8 scanout buffers (with the legacy UI, two 3840x2160
+    // legacy surfaces besides). The reservation is rounded to 2 MiB, matching the title's
+    // allocation check (at most 0x1FFFFF of it left over).
+    let mut pool_bytes = ui_surface_bytes(width, height)? * 2;
+    if legacy_ui {
+        pool_bytes += ui_surface_bytes(LEGACY_UI_WIDTH, LEGACY_UI_HEIGHT)? * 2;
+    }
+    let pool_size = u32::try_from(pool_bytes.next_multiple_of(2 << 20))?;
     let reservation = field::<5>(image, SCANOUT_RESERVATION)?;
     ensure!(*reservation == [0xb9, 0, 0, 0, 4], "unexpected Series X scanout reservation");
     reservation[1..].copy_from_slice(&pool_size.to_le_bytes());
@@ -120,6 +180,21 @@ pub(super) fn prepare_sized(image: &mut PreparedImage, output: (u32, u32), rende
     // (One scale for both directions: the scene is the output's shape.)
     let (render_width, render_height) = if render_1080p { (1920, 1080) } else { (width, height) };
     *scale = (render_width as f32 / width as f32).to_le_bytes();
+
+    if legacy_ui {
+        // The output settings as Series S's preset has them, written into the title's
+        // settings each time they are stored. The Settings preview panels' viewport
+        // (`0x58048D4`) loads the legacy UI size, which is right with the flag set: left
+        // stock.
+        let site = field::<SETTINGS_COPY_LEN>(image, SETTINGS_COPY)?;
+        ensure!(same(&site[..], STOCK_SETTINGS_COPY), "unexpected settings copy");
+        let cave = field::<SETTINGS_CAVE_LEN>(image, SETTINGS_CAVE)?;
+        ensure!(cave.iter().all(|b| *b == 0xcc), "settings cave is not free padding");
+        let code = settings_cave_bytes((width, height))?;
+        cave[..code.len()].copy_from_slice(&code);
+        *field::<SETTINGS_COPY_LEN>(image, SETTINGS_COPY)? = settings_copy_bytes()?;
+        return Ok((render_width, render_height));
+    }
 
     // Settings lays out its preview panels with a viewport setter of its
     // own that loads the legacy UI size (3840x2160) even when a 1440p UI
@@ -132,6 +207,22 @@ pub(super) fn prepare_sized(image: &mut PreparedImage, output: (u32, u32), rende
     let displacement = (SDR_MODE as i32) - (UI_VIEWPORT_LOAD as i32 + 8);
     viewport[4..].copy_from_slice(&displacement.to_le_bytes());
     Ok((render_width, render_height))
+}
+
+/// Bytes of one 64 KiB-aligned, 64 KiB-tiled RGBA8 UI surface.
+fn ui_surface_bytes(width: u32, height: u32) -> Result<u64> {
+    let texture = Texture::new(&TextureDesc {
+        dimension: Dimension::Tex2d,
+        width,
+        height,
+        depth_or_array: 1,
+        mips: 1,
+        format: 28,
+        samples: 1,
+        swizzle: Swizzle::SW_64KB_D_X,
+    })
+    .map_err(|error| anyhow::anyhow!("UI surface layout ({width}x{height}): {error:?}"))?;
+    Ok(texture.size.next_multiple_of(64 * 1024))
 }
 
 /// The title's renderer selection: `mov eax, 6; cmovne eax, ecx` (the
@@ -261,12 +352,38 @@ mod tests {
             assert_eq!(mode[4..8], HEIGHT.to_le_bytes());
             let scale = f32::from_le_bytes(*field::<4>(&mut image, TEMPORAL_SCALE).unwrap());
             assert_eq!((WIDTH as f32 * scale) as u32, scene.0);
-            let load = *field::<8>(&mut image, UI_VIEWPORT_LOAD).unwrap();
-            let disp = i32::from_le_bytes(load[4..].try_into().unwrap());
-            assert_eq!(UI_VIEWPORT_LOAD.wrapping_add(8).wrapping_add_signed(disp), SDR_MODE);
+            // The UI pool holds two legacy surfaces and two 1440p targets (as trustno1-coder's).
+            assert_eq!(*field::<5>(&mut image, SCANOUT_RESERVATION).unwrap(), [0xb9, 0x00, 0x00, 0xe0, 0x05]);
+            // The settings copy jumps to the cave, whose jump comes back right after the
+            // patched site; the Settings viewport load is left stock.
+            assert_eq!(*field::<SETTINGS_COPY_LEN>(&mut image, SETTINGS_COPY).unwrap(), settings_copy_bytes().unwrap());
+            let code = settings_cave_bytes((WIDTH, HEIGHT)).unwrap();
+            let cave = *field::<SETTINGS_CAVE_LEN>(&mut image, SETTINGS_CAVE).unwrap();
+            assert_eq!(cave[..code.len()], code[..]);
+            let back = i32::from_le_bytes(code[code.len() - 4..].try_into().unwrap());
+            assert_eq!((SETTINGS_CAVE + code.len() as u32).wrapping_add_signed(back), SETTINGS_COPY + SETTINGS_COPY_LEN as u32);
+            assert_eq!(*field::<8>(&mut image, UI_VIEWPORT_LOAD).unwrap(), [0xc5, 0xfb, 0x10, 0x0d, 0x10, 0xf0, 0x13, 0x05]);
             // Patched once, the image is no longer the stock one: refused.
             assert!(prepare(&mut image, render_1080p).is_err());
         }
+    }
+
+    /// The cave's code fits the padding and writes what Series S's preset has.
+    #[test]
+    fn the_settings_cave_code() {
+        let code = settings_cave_bytes((WIDTH, HEIGHT)).unwrap();
+        assert!(code.len() <= SETTINGS_CAVE_LEN);
+        assert_eq!(code[8..15], [0xc6, 0x86, 0x38, 0x06, 0, 0, 0x01]);
+        assert_eq!(code[17..25], (2160u64 << 32 | 3840).to_le_bytes());
+        assert_eq!(code[34..42], (1440u64 << 32 | 2560).to_le_bytes());
+        let site = settings_copy_bytes().unwrap();
+        let to = i32::from_le_bytes(site[1..5].try_into().unwrap());
+        assert_eq!((SETTINGS_COPY + 5).wrapping_add_signed(to), SETTINGS_CAVE);
+        // the pool at the 16:9 output: 0x5E00000, as trustno1-coder's
+        let pool = (ui_surface_bytes(WIDTH, HEIGHT).unwrap() * 2
+            + ui_surface_bytes(LEGACY_UI_WIDTH, LEGACY_UI_HEIGHT).unwrap() * 2)
+            .next_multiple_of(2 << 20);
+        assert_eq!(pool, 0x5E0_0000);
     }
 
     /// What `VICTORY_DISPLAY_WIDE` takes: a width from 2560 on, a multiple
