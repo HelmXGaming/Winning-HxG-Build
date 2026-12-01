@@ -724,7 +724,7 @@ function Show-LauncherWindow {
     $picks[$key] = $box
   }
   & $addPick 'Console' 'Console' @('Series X (sharper)', 'Series S (faster)') @('x', 's') 'Series S draws at 1280x720 inside: faster and softer.'
-  & $addPick 'Res' 'Resolution' @('2560x1440', '1080p up to 1440p', '3840x2160', '3440x1440 (21:9 ultrawide)', '5120x1440 (32:9 ultrawide)') @('1440', '1080to1440', '4k', 'ultrawide', 'wide') 'Series X only. 1080p upscaled to 1440p is lighter; 4K is heavy. The ultrawide sizes fill a 21:9 or 32:9 screen, with the game''s menus and HUD kept 16:9 in the middle.'
+  & $addPick 'Res' 'Resolution' @('2560x1440', '1080p up to 1440p', '3840x2160', '3440x1440 (21:9)', '5120x1440 (32:9)') @('1440', '1080to1440', '4k', 'ultrawide', 'wide') 'Series X only. 1080p upscaled to 1440p is lighter; 4K is heavy. The ultrawide sizes fill a 21:9 or 32:9 screen, with the game''s menus and HUD kept 16:9 in the middle.'
   & $addPick 'Dlss' 'DLSS' @('Performance', 'Balanced', 'Quality', 'DLAA', "Off (game's own)") @('performance', 'balanced', 'quality', 'dlaa', 'off') 'Performance is fastest; DLAA does no upscaling and is heaviest.'
   & $addPick 'Fg' 'Frame gen' @('Off', '2x', '3x', '4x') @(0, 2, 3, 4) "Frames shown for each one rendered: smoother, with more input lag. Needs DLSS. Off: F1 can still switch it on."
   & $addPick 'Fps' 'Frame cap' @('None', '30', '60') @(1000, 30, 60) 'A cap on rendered frames. 30 is the game''s own.'
