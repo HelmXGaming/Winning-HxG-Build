@@ -168,6 +168,19 @@ function Get-Machine {
 }
 
 # ---- the report ----
+# The build this logger came with: the release's README.txt (beside it, or in the folder above
+# it in a release's app folder) names it on its first line, "(nvidia-rt 89d5373)". As
+# "nvidia-rt-89d5373", the release's tag; empty when no README says.
+function Get-BuildName {
+  foreach ($dir in @($PSScriptRoot, (Split-Path $PSScriptRoot -Parent))) {
+    $readme = [IO.Path]::Combine($dir, 'README.txt')
+    if (-not (Test-Path -LiteralPath $readme)) { continue }
+    $first = [string](Get-Content -LiteralPath $readme -TotalCount 1)
+    if ($first -match '\((nvidia-rt|amd) ([0-9a-f]{7,12})\)') { return "$($Matches[1])-$($Matches[2])" }
+  }
+  ''
+}
+
 function New-Report($run, [string]$note) {
   $all = $run.Samples
   if ($all.Count -lt 2) { throw 'the log has fewer than two frame-rate lines (the game ran under 10 seconds, or the log is not a play log)' }
@@ -178,6 +191,9 @@ function New-Report($run, [string]$note) {
   $sorted = { param($name) [double[]]@($kept | ForEach-Object { $_.$name } | Sort-Object) }
   $fps = & $sorted 'Fps'
   $sw = $run.Header.switches
+  # Which build ran (the report pages show it): kept with the switches, which the relay takes as they are.
+  $build = Get-BuildName
+  if ($build -and -not $sw.Contains('VICTORY_BUILD')) { $sw['VICTORY_BUILD'] = $build }
   $fg = 1; if ($sw['VICTORY_FRAMEGEN'] -eq '1' -and $sw['VICTORY_FRAMEGEN_X'] -match '^\d+$') { $fg = [int]$sw['VICTORY_FRAMEGEN_X'] }
   $name = $Preset
   if (-not $name -and $sw['VICTORY_DISCORD_STATE'] -match '^(.+?) preset') { $name = $Matches[1] }
