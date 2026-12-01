@@ -3,7 +3,13 @@
 Frame rates of VIctory-NVIDIA-RT on players' PCs, sent by **Perf Logger** (P in the RT Launcher).
 Rendered fps leave out the first minute of each run (shaders being made); *shown* adds frame generation.
 
-**1** runs from **1** PCs. Updated by itself when a report comes in.
+**2** runs from **2** PCs. Updated by itself when a report comes in.
+
+## RTX 4070 Ti SUPER · AMD Ryzen 7 7800X3D 8-Core Processor · 47 GB RAM (desktop)
+
+| Date | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
+|---|---|---|--:|--:|--:|--:|---|---|
+| 2026-12-01 | Custom | Series S, DLSS Ultraperformance, 2x FG | **23.6** | 18.4 | 47.2 | 42.4 | Prison intro sequence | [details](runs/2026-12-01_0350_desktop-rtx-4070-ti-super_custom_0fcaa6.md) |
 
 ## RTX 5070 Laptop GPU · AMD Ryzen 7 7840HS · 62 GB RAM (laptop)
 
