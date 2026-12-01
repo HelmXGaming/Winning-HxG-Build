@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "when": "2026-12-01T10:55:25Z",
+  "note": "TEST relay check after the rename to VIctory-HxG",
+  "machine": {
+    "kind": "laptop",
+    "gpu": "Relay test",
+    "vram_gb": null,
+    "driver": "",
+    "cpu": "",
+    "cores": null,
+    "threads": null,
+    "ram_gb": null
+  },
+  "windows_build": "",
+  "run": {
+    "preset": "test",
+    "console": "series-x",
+    "resolution": "",
+    "dlss": "",
+    "frame_generation": 1,
+    "fps_cap": "",
+    "switches": {}
+  },
+  "measured": {
+    "seconds": 0,
+    "lines": null,
+    "first_seconds_left_out": null,
+    "fps_median": 0,
+    "fps_slowest_tenth": null,
+    "fps_fastest_tenth": null,
+    "shown_fps_median": null,
+    "ms_per_frame_median": null,
+    "preparing_ms_median": null,
+    "copies_ms_median": null,
+    "textures_ms_median": null,
+    "gpu_ms_median": null,
+    "draws_median": null,
+    "dropped_draws_mean": null,
+    "pipelines_being_made_at_end": null
+  },
+  "samples": [],
+  "received": "2026-12-01T10:55:29Z"
+}
