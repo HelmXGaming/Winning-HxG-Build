@@ -5,7 +5,7 @@ A build of [Kemerd's VIctory-NVIDIA-RT](https://github.com/Kemerd/VIctory-NVIDIA
 [Marvisak's VIctory](https://github.com/Marvisak/VIctory)) for NVIDIA RTX cards, tuned and tested on a gaming laptop.
 No game files: you need your own dump of the title's Xbox Series build v1.0.2.1.
 
-**Download:** [Releases](https://github.com/HelmXGaming/victory-fork/releases): unzip, double-click `RT Launcher.exe`.
+**Download:** [Releases](https://github.com/HelmXGaming/VIctory-HxG/releases): unzip, double-click `RT Launcher.exe`.
 
 ### What this build adds
 
