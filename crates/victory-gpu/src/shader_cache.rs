@@ -1495,18 +1495,19 @@ mod tests {
     fn every_switch_of_the_translator_is_keyed_or_named() {
         // Keyed by the value their own reader gives ([`build`]: the loop
         // limit, the group barriers, the early depth test, the clean-up
-        // passes), and `VICTORY_RDNA_FLOAT` among the host's facts
+        // passes), and `VICTORY_RDNA_FLOAT` and `VICTORY_HOST_FLOAT` among the host's facts
         // (`host_settings`).
         // From upstream: the node tests' no-hit and the title's builder are
         // keyed by what `bvh_no_hit` and `bvh_miss` answer, and the
         // constants port only when it is on.
-        const OWN_READER: [&str; 8] = [
+        const OWN_READER: [&str; 9] = [
             "VICTORY_BVH_BUILDER",
             "VICTORY_BVH_NO_HIT",
             "VICTORY_PORT_CBV",
             "VICTORY_EARLY_DEPTH",
             "VICTORY_GROUP_SYNC",
             "VICTORY_RDNA_FLOAT",
+            "VICTORY_HOST_FLOAT",
             "VICTORY_SHADER_LOOP_LIMIT",
             "VICTORY_SHADER_OPT",
         ];
@@ -1694,6 +1695,7 @@ mod tests {
             "VICTORY_BVH_NO_HIT",
             "VICTORY_BVH_BUILDER",
             "VICTORY_RDNA_FLOAT",
+            "VICTORY_HOST_FLOAT",
             // #404: keyed only when on, beside VICTORY_BVH_NO_HIT.
             "VICTORY_PORT_CBV",
         ];
