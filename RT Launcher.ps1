@@ -268,6 +268,11 @@ namespace RtLauncher {
 
 # ---- the window ----
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# The build's label, shown in the windows' titles, beside the name and in Discord's status.
+$brand = 'HxG Build'
+# The windows' icon: RT Launcher.exe's (beside this file in a release), else victory.exe's.
+$appIconFrom = Join-Any $root 'RT Launcher.exe'
+if (-not (Test-Path -LiteralPath $appIconFrom)) { $appIconFrom = $exe }
 try { [void][RtLauncher.Console]::SetProcessDPIAware() } catch {}
 [System.Windows.Forms.Application]::EnableVisualStyles()
 try {
@@ -393,12 +398,12 @@ function Show-ReportDialog([string]$path) {
   $n = { param($v, $d = 1) if ($null -eq $v) { '-' } else { ([double]$v).ToString("N$d") } }
   $pal = Get-Palette (Get-ThemeName)
   $f = New-Object System.Windows.Forms.Form
-  $f.Text = 'Performance report'; $f.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+  $f.Text = "Performance report - $brand"; $f.Font = New-Object System.Drawing.Font('Segoe UI', 10)
   $f.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
   $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
   $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'; $f.StartPosition = 'CenterScreen'; $f.BackColor = $pal.Back
   $f.TopMost = $true
-  try { $f.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe) } catch {}
+  try { $f.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($appIconFrom) } catch {}
   $t = New-Object System.Windows.Forms.TableLayoutPanel
   $t.ColumnCount = 1; $t.AutoSize = $true; $t.Padding = New-Object System.Windows.Forms.Padding(18, 14, 18, 14)
   $add = {
@@ -463,11 +468,11 @@ function Stop-GameTree([int]$id) {
 function Show-RunningWindow($proc, [string]$preset) {
   $pal = Get-Palette (Get-ThemeName)
   $f = New-Object System.Windows.Forms.Form
-  $f.Text = 'Game running'; $f.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+  $f.Text = "Game running - $brand"; $f.Font = New-Object System.Drawing.Font('Segoe UI', 10)
   $f.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
   $f.FormBorderStyle = 'FixedSingle'; $f.MaximizeBox = $false; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'
   $f.BackColor = $pal.Back; $f.StartPosition = 'Manual'
-  try { $f.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe) } catch {}
+  try { $f.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($appIconFrom) } catch {}
   $t = New-Object System.Windows.Forms.TableLayoutPanel
   $t.ColumnCount = 1; $t.AutoSize = $true; $t.Padding = New-Object System.Windows.Forms.Padding(16, 12, 16, 14)
   $head = New-Object System.Windows.Forms.Label
@@ -555,7 +560,7 @@ function Show-LauncherWindow {
   $small = New-Object System.Drawing.Font('Segoe UI', 9)
 
   $form = New-Object System.Windows.Forms.Form
-  $form.Text = 'VIctory-NVIDIA-RT'
+  $form.Text = "VIctory-NVIDIA-RT - $brand"
   $form.Font = $font
   $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
   $form.StartPosition = 'CenterScreen'
@@ -564,7 +569,7 @@ function Show-LauncherWindow {
   $form.AutoSize = $true
   $form.AutoSizeMode = 'GrowAndShrink'
   $form.BackColor = $state.Pal.Back
-  try { $form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe) } catch {}
+  try { $form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($appIconFrom) } catch {}
   $tips = New-Object System.Windows.Forms.ToolTip
   $tips.AutoPopDelay = 20000
 
@@ -587,7 +592,18 @@ function Show-LauncherWindow {
   $title.Text = 'VIctory-NVIDIA-RT'; $title.AutoSize = $true
   $title.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 16)
   $title.ForeColor = $green
-  $band.Controls.Add($title, 0, 0)
+  $title.Margin = New-Object System.Windows.Forms.Padding(0)
+  # The name, and the build's label as a green badge beside it.
+  $badge = New-Object System.Windows.Forms.Label
+  $badge.Text = $brand; $badge.AutoSize = $true
+  $badge.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+  $badge.BackColor = $green; $badge.ForeColor = (New-Rgb 20 22 25)
+  $badge.Padding = New-Object System.Windows.Forms.Padding(6, 2, 6, 2)
+  $badge.Margin = New-Object System.Windows.Forms.Padding(10, 9, 0, 0)
+  $titleRow = New-Object System.Windows.Forms.FlowLayoutPanel
+  $titleRow.AutoSize = $true; $titleRow.WrapContents = $false; $titleRow.Margin = New-Object System.Windows.Forms.Padding(0)
+  $titleRow.Controls.Add($title); $titleRow.Controls.Add($badge)
+  $band.Controls.Add($titleRow, 0, 0)
   $themeRow = New-Object System.Windows.Forms.FlowLayoutPanel
   $themeRow.AutoSize = $true; $themeRow.WrapContents = $false; $themeRow.Anchor = 'Top, Right'
   $themeRow.Margin = New-Object System.Windows.Forms.Padding(12, 4, 0, 0)
@@ -1060,7 +1076,7 @@ while ($true) {
     VICTORY_FULLSCREEN = $(if ($c.Window -eq 'full') { '1' } else { '0' })
     # Discord: "Playing GTA VI" with the logo; the second line names the preset. '0' turns it off.
     VICTORY_DISCORD = '1'
-    VICTORY_DISCORD_STATE = "$($c.Name) preset$(if ([int]$c.Fg -ge 2) { ", $($c.Fg)x frame gen" })"
+    VICTORY_DISCORD_STATE = "$($c.Name) preset$(if ([int]$c.Fg -ge 2) { ", $($c.Fg)x frame gen" }) | $brand"
   }
   if ($c.Reflex -ne 'off') { $sets.VICTORY_REFLEX = $c.Reflex }
   if ($c.Fast) {

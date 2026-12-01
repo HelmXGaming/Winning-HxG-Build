@@ -1,15 +1,16 @@
-# VIctory-NVIDIA-RT: HelmXGaming build
+# VIctory-NVIDIA-RT: HxG Build
 
 A build of [Kemerd's VIctory-NVIDIA-RT](https://github.com/Kemerd/VIctory-NVIDIA-RT) (on
 [trustno1-coder's VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA), foxhound and
 [Marvisak's VIctory](https://github.com/Marvisak/VIctory)) for NVIDIA RTX cards, tuned and tested on a gaming laptop.
 No game files: you need your own dump of the title's Xbox Series build v1.0.2.1.
 
-**Download:** [Releases](https://github.com/HelmXGaming/victory-fork/releases): unzip, double-click `RT Launcher.cmd`.
+**Download:** [Releases](https://github.com/HelmXGaming/victory-fork/releases): unzip, double-click `RT Launcher.exe`.
 
 ### What this build adds
 
-- **RT Launcher** (`RT Launcher.cmd`): a window with the seven graphics presets in one dropdown, and each setting
+- **RT Launcher** (`RT Launcher.exe`, or `RT Launcher.cmd`; the exe is built from `tools/rt-launcher` and only starts
+  `RT Launcher.ps1`): a window with the seven graphics presets in one dropdown, and each setting
   (console, resolution, DLSS mode, frame generation off/2x/3x/4x, frame cap, speed, window, Reflex) in a dropdown of
   its own: changing one makes the preset Custom. The game folder is chosen with Windows' own folder picker and checked
   (a folder one or two levels too high is fine); the performance report after each run is a toggle. **Export save** and
