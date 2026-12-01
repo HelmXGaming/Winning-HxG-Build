@@ -15,7 +15,9 @@ No game files: you need your own dump of the title's Xbox Series build v1.0.2.1.
   (a folder one or two levels too high is fine); the performance report after each run is a toggle. **Export save** and
   **Import save** write and read the same save zip as the F1 menu (an import is put in place at the next start, the save
   it replaces zipped first). While the game runs, a small window offers **Stop game** (ends it at once, as Task
-  Manager's End task). **Theme**: System, Light or Dark. It remembers your last choice and keeps everything in
+  Manager's End task); when the game ends the launcher comes back, with a line about the run, and offers that run's
+  performance report in a window of its own (Upload / Don't upload). **Theme**: System, Light or Dark. It remembers
+  your last choice and keeps everything in
   `%LOCALAPPDATA%\victory-nvidia-rt`.
 - **Fitted to your PC**: it shows your graphics card (and its memory), processor and RAM, and fits the presets to the
   card: frame generation up to 4x on RTX 50, 2x on RTX 40, none on RTX 20/30, the game's own upscaler without an RTX

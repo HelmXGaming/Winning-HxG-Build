@@ -29,11 +29,20 @@ param(
   [int]$SkipSeconds = 60,
   # No questions and no pause at the end (tests); -NoPause: the question, no pause (the launcher's run).
   [switch]$Quiet,
-  [switch]$NoPause
+  [switch]$NoPause,
+  # One line of what happened (uploaded, not uploaded and why, kept, stopped), for the launcher.
+  [string]$ResultFile = '',
+  # Uploads a report kept earlier (the launcher asks first, in its own window), with -Note as where it was played.
+  [string]$Send = '',
+  [string]$Note = ''
 )
 
 $ErrorActionPreference = 'Stop'
+function Set-Result([string]$text) {
+  if ($ResultFile) { try { [IO.File]::WriteAllText($ResultFile, $text, [Text.UTF8Encoding]::new($false)) } catch {} }
+}
 trap {
+  Set-Result "stopped: $($_.Exception.Message)"
   Write-Host ''
   Write-Host "The perf logger stopped: $($_.Exception.Message)" -ForegroundColor Red
   if (-not $Quiet -and -not $NoPause) { Read-Host 'Enter to close' | Out-Null }
@@ -236,28 +245,38 @@ function Send-Report([string]$json, [string]$fileName) {
       $answer = Invoke-RestMethod -Method Post -Uri "$Relay/report" -ContentType 'application/json' -UserAgent 'victory-perf-logger' `
         -Body ([Text.UTF8Encoding]::new($false).GetBytes($json)) -TimeoutSec 60
       Write-Host "  Uploaded: $($answer.stored)" -ForegroundColor Green
+      Set-Result 'uploaded'
     } catch {
       $why = $_.ErrorDetails.Message; if (-not $why) { $why = $_.Exception.Message }
       Write-Host "  Not uploaded: $why" -ForegroundColor Yellow
+      Set-Result "not uploaded: $why"
     }
     return
   }
   $gh = Find-Gh
-  if (-not $gh) { Write-Host '  Not uploaded: the GitHub CLI is not installed (https://cli.github.com, then `gh auth login`).' -ForegroundColor Yellow; return }
+  if (-not $gh) { Write-Host '  Not uploaded: the GitHub CLI is not installed (https://cli.github.com, then `gh auth login`).' -ForegroundColor Yellow; Set-Result 'not uploaded: no relay and no GitHub CLI'; return }
   $ErrorActionPreference = 'Continue'
   & $gh auth status *> $null
-  if ($LASTEXITCODE -ne 0) { Write-Host '  Not uploaded: the GitHub CLI is not signed in (run `gh auth login`).' -ForegroundColor Yellow; return }
+  if ($LASTEXITCODE -ne 0) { Write-Host '  Not uploaded: the GitHub CLI is not signed in (run `gh auth login`).' -ForegroundColor Yellow; Set-Result 'not uploaded: the GitHub CLI is not signed in'; return }
   $body = [ordered]@{ message = "perf: $fileName"; branch = $Branch; content = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($json)) } | ConvertTo-Json -Compress
   $tmp = [IO.Path]::GetTempFileName()
   try {
     [IO.File]::WriteAllText($tmp, $body, [Text.UTF8Encoding]::new($false))
     $out = & $gh api -X PUT "repos/$Repo/contents/reports/$fileName" --input $tmp 2>&1
-    if ($LASTEXITCODE -eq 0) { Write-Host "  Uploaded: $Repo, branch $Branch, reports/$fileName" -ForegroundColor Green }
-    else { Write-Host "  Not uploaded: $(($out | Out-String).Trim())" -ForegroundColor Yellow }
+    if ($LASTEXITCODE -eq 0) { Write-Host "  Uploaded: $Repo, branch $Branch, reports/$fileName" -ForegroundColor Green; Set-Result 'uploaded' }
+    else { Write-Host "  Not uploaded: $(($out | Out-String).Trim())" -ForegroundColor Yellow; Set-Result "not uploaded: $(($out | Out-String).Trim())" }
   } finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
 }
 
 # ---- main ----
+if ($Send) {
+  $report = Get-Content -LiteralPath $Send -Raw | ConvertFrom-Json
+  if ($Note) { $report.note = $Note.Trim() }
+  $json = $report | ConvertTo-Json -Depth 6
+  [IO.File]::WriteAllText($Send, $json, [Text.UTF8Encoding]::new($false))
+  Send-Report $json ([IO.Path]::GetFileName($Send))
+  exit 0
+}
 $path = if ($Log) { (Resolve-Path -LiteralPath $Log).Path }
         elseif ($Latest) { $f = Get-RunLogs | Select-Object -Last 1; if (-not $f) { throw "no run logs in $logs" }; $f.FullName }
         else { Watch-NextRun }
@@ -271,6 +290,7 @@ $fileName = "{0}_{1}_{2}.json" -f ([DateTime]::Parse($report.when, $inv).ToUnive
 New-Item -ItemType Directory -Force -Path $perf | Out-Null
 [IO.File]::WriteAllText([IO.Path]::Combine($perf, $fileName), $json, [Text.UTF8Encoding]::new($false))
 Write-Host "  Kept on this PC: $([IO.Path]::Combine($perf, $fileName))"
+Set-Result 'kept on this PC (not uploaded)'
 if (-not $NoUpload) {
   $ok = [IO.Path]::Combine($perf, 'upload-ok.txt')
   $go = Test-Path -LiteralPath $ok
@@ -282,6 +302,6 @@ if (-not $NoUpload) {
     $go = (Read-Host "Upload it to $where? From now on reports upload without asking [y/N]") -match '^[yY]'
     if ($go) { Set-Content -LiteralPath $ok -Value 'yes' }
   }
-  if ($go) { Send-Report $json $fileName } else { Write-Host '  Not uploaded.' }
+  if ($go) { Send-Report $json $fileName } else { Write-Host '  Not uploaded.'; Set-Result 'not uploaded: you said no' }
 }
 if (-not $Quiet -and -not $NoPause) { Read-Host 'Enter to close' | Out-Null }

@@ -386,6 +386,71 @@ function Import-Save([string]$zipPath) {
   }
 }
 
+# ---- the performance report after a run: its numbers, and Upload / Don't upload ----
+function Show-ReportDialog([string]$path) {
+  $r = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+  $me = $r.measured
+  $n = { param($v, $d = 1) if ($null -eq $v) { '-' } else { ([double]$v).ToString("N$d") } }
+  $pal = Get-Palette (Get-ThemeName)
+  $f = New-Object System.Windows.Forms.Form
+  $f.Text = 'Performance report'; $f.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+  $f.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+  $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+  $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'; $f.StartPosition = 'CenterScreen'; $f.BackColor = $pal.Back
+  $f.TopMost = $true
+  try { $f.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe) } catch {}
+  $t = New-Object System.Windows.Forms.TableLayoutPanel
+  $t.ColumnCount = 1; $t.AutoSize = $true; $t.Padding = New-Object System.Windows.Forms.Padding(18, 14, 18, 14)
+  $add = {
+    param([string]$text, $font, $color, [int]$top = 2)
+    $l = New-Object System.Windows.Forms.Label
+    $l.Text = $text; $l.AutoSize = $true; $l.MaximumSize = New-Object System.Drawing.Size(470, 0); $l.ForeColor = $color
+    if ($font) { $l.Font = $font }
+    $l.Margin = New-Object System.Windows.Forms.Padding(0, $top, 0, 2)
+    $t.Controls.Add($l)
+  }
+  $big = New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)
+  $small = New-Object System.Drawing.Font('Segoe UI', 9)
+  & $add "$($r.run.preset) on $($r.machine.gpu)" (New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)) $pal.Text 0
+  & $add ("{0} min measured (the first {1} s left out while shaders are made)" -f (& $n ([double]$me.seconds / 60) 0), $me.first_seconds_left_out) $small $pal.Sub
+  & $add ("{0} fps rendered" -f (& $n $me.fps_median)) $big $pal.Accent 10
+  & $add ("median; slowest tenth {0}, fastest tenth {1}. Shown with frame generation: about {2} fps." -f (& $n $me.fps_slowest_tenth), (& $n $me.fps_fastest_tenth), (& $n $me.shown_fps_median 0)) $null $pal.Text
+  & $add ("A frame takes {0} ms, {1} ms of it preparing on the CPU; {2} draws a frame." -f (& $n $me.ms_per_frame_median), (& $n $me.preparing_ms_median), (& $n $me.draws_median 0)) $null $pal.Text
+  & $add 'Where did you play? (optional, e.g. prison window, city drive)' $null $pal.Text 14
+  $where = New-Object System.Windows.Forms.TextBox
+  $where.Width = 460; $where.MaxLength = 80; $where.BorderStyle = 'FixedSingle'; $where.BackColor = $pal.Field; $where.ForeColor = $pal.Text
+  $t.Controls.Add($where)
+  & $add "Uploading adds this run to the project's performance page, to compare PCs. Only numbers, hardware names and settings are sent: no log text, folder paths or user names. The report is kept on this PC either way." $small $pal.Sub 10
+  $row = New-Object System.Windows.Forms.FlowLayoutPanel
+  $row.AutoSize = $true; $row.WrapContents = $false; $row.Anchor = 'Right'; $row.Margin = New-Object System.Windows.Forms.Padding(0, 14, 0, 0)
+  $skip = New-Object System.Windows.Forms.Button
+  $skip.Text = "Don't upload"; $skip.AutoSize = $true; $skip.FlatStyle = 'Flat'; $skip.BackColor = $pal.Button; $skip.ForeColor = $pal.Text
+  $skip.FlatAppearance.BorderColor = $pal.Border; $skip.Padding = New-Object System.Windows.Forms.Padding(10, 3, 10, 3); $skip.DialogResult = 'Cancel'
+  $send = New-Object System.Windows.Forms.Button
+  $send.Text = 'Upload'; $send.AutoSize = $true; $send.FlatStyle = 'Flat'; $send.BackColor = $pal.Accent; $send.ForeColor = [System.Drawing.Color]::White
+  $send.FlatAppearance.BorderColor = $pal.Accent; $send.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+  $send.Padding = New-Object System.Windows.Forms.Padding(18, 3, 18, 3); $send.Margin = New-Object System.Windows.Forms.Padding(8, 3, 0, 3); $send.DialogResult = 'OK'
+  $row.Controls.Add($skip); $row.Controls.Add($send)
+  $t.Controls.Add($row)
+  $f.Controls.Add($t)
+  $f.AcceptButton = $send; $f.CancelButton = $skip
+  $f.Add_Shown({
+    Set-TitleBar $f $pal.Dark
+    $f.Activate(); $where.Focus()
+    if ($env:RT_LAUNCHER_TEST_NOTE) { $where.Text = $env:RT_LAUNCHER_TEST_NOTE }
+    if ($env:RT_LAUNCHER_TEST_SHOT3) {
+      $bmp = New-Object System.Drawing.Bitmap($f.Width, $f.Height)
+      $f.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
+      $bmp.Save($env:RT_LAUNCHER_TEST_SHOT3, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+    }
+    if ($env:RT_LAUNCHER_TEST_REPORT -eq 'send') { $send.PerformClick() } elseif ($env:RT_LAUNCHER_TEST_REPORT -eq 'skip') { $skip.PerformClick() }
+  })
+  $answer = $f.ShowDialog()
+  $out = @{ Send = ($answer -eq 'OK'); Note = $where.Text.Trim() }
+  $f.Dispose()
+  $out
+}
+
 # ---- Stop game: the game, and the helper processes it started, ended at once (as Task Manager's End task) ----
 function Stop-GameTree([int]$id) {
   $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
@@ -421,7 +486,7 @@ function Show-RunningWindow($proc, [string]$preset) {
   $f.Controls.Add($t)
   $tick = New-Object System.Windows.Forms.Timer
   $tick.Interval = 1000
-  $run = @{ Asked = $null }
+  $run = @{ Asked = $null; Stopped = $false }
   $tick.Add_Tick({
     if ($proc.HasExited) { $tick.Stop(); $f.Close(); return }
     if ($run.Asked -and ((Get-Date) - $run.Asked).TotalSeconds -ge 15) {
@@ -437,6 +502,7 @@ function Show-RunningWindow($proc, [string]$preset) {
     }
     $stop.Enabled = $false; $stop.Text = 'Stopping...'
     $run.Asked = Get-Date
+    $run.Stopped = $true
     Stop-GameTree $proc.Id
   })
   $f.Add_Shown({
@@ -453,6 +519,7 @@ function Show-RunningWindow($proc, [string]$preset) {
   $tick.Start()
   [void]$f.ShowDialog()
   $tick.Stop(); $tick.Dispose(); $f.Dispose()
+  $run.Stopped
 }
 
 function Show-LauncherWindow {
@@ -697,6 +764,11 @@ function Show-LauncherWindow {
   $roles[$play] = 'keep'
   $bottom.Controls.Add($perf, 0, 0); $bottom.Controls.Add($warm, 2, 0); $bottom.Controls.Add($play, 3, 0)
   $body.Controls.Add($bottom)
+  $lastLine = New-Object System.Windows.Forms.Label
+  $lastLine.AutoSize = $true; $lastLine.Font = $small; $lastLine.MaximumSize = New-Object System.Drawing.Size(660, 0)
+  $lastLine.Margin = New-Object System.Windows.Forms.Padding(0, 10, 0, 0)
+  $lastLine.Text = $script:lastRun; $lastLine.Visible = [bool]$script:lastRun
+  $body.Controls.Add($lastLine)
   $measured = New-Object System.Windows.Forms.Label
   $measured.AutoSize = $true; $measured.Font = $small; $roles[$measured] = 'sub'
   $measured.Text = 'Measured on an RTX 5070 Laptop: Recommended about 18 fps rendered, 36 shown. F1 in the game: settings.'
@@ -906,12 +978,15 @@ function Show-LauncherWindow {
   $form.Add_Shown({
     Set-TitleBar $form $state.Pal.Dark
     $form.Activate()
-    if ($env:RT_LAUNCHER_TEST_SHOT) {
+    # (After a run: RT_LAUNCHER_TEST_SHOT_NEXT and RT_LAUNCHER_TEST_ACTION_NEXT instead.)
+    $shot = if ($script:lastRun) { $env:RT_LAUNCHER_TEST_SHOT_NEXT } else { $env:RT_LAUNCHER_TEST_SHOT }
+    $act = if ($script:lastRun) { $env:RT_LAUNCHER_TEST_ACTION_NEXT } else { $env:RT_LAUNCHER_TEST_ACTION }
+    if ($shot) {
       $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
       $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-      $bmp.Save($env:RT_LAUNCHER_TEST_SHOT, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+      $bmp.Save($shot, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
     }
-    if ($env:RT_LAUNCHER_TEST_ACTION) { & $finish $env:RT_LAUNCHER_TEST_ACTION }
+    if ($act) { & $finish $act }
   })
 
   Show-Console $false
@@ -926,145 +1001,173 @@ function Show-LauncherWindow {
   $out
 }
 
-$picked = Show-LauncherWindow
-if ($picked.Perf -ne $perfOn -and -not $DryRun) {
-  New-Item -ItemType Directory -Force -Path (Split-Path $perfAuto) | Out-Null
-  Set-Content -LiteralPath $perfAuto -Value $(if ($picked.Perf) { 'on' } else { 'off' })
-}
-$perfOn = $picked.Perf
-if ($picked.Action -notin 'play', 'warm') { exit 0 }
-$warm = $picked.Action -eq 'warm'
-$gameDir = $picked.Game
-$game = Join-Any $gameDir 'game_scarlett_master.exe'
-foreach ($k in $picked.Choice.Keys) { $c[$k] = $picked.Choice[$k] }
-$c.Fg = [int]$c.Fg; $c.Fps = [int]$c.Fps; $c.Fast = [bool]$c.Fast
-$c = Limit-ToCard $c
-if ($DryRun) {
+# The launcher window, then the game; after the game (and its performance report) the window opens
+# again, with a line about the run, until it is closed.
+$lastRun = ''
+while ($true) {
+  $picked = Show-LauncherWindow
+  if ($picked.Perf -ne $perfOn -and -not $DryRun) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $perfAuto) | Out-Null
+    Set-Content -LiteralPath $perfAuto -Value $(if ($picked.Perf) { 'on' } else { 'off' })
+  }
+  $perfOn = $picked.Perf
+  if ($picked.Action -notin 'play', 'warm') { break }
+  $warm = $picked.Action -eq 'warm'
+  $gameDir = $picked.Game
+  $game = Join-Any $gameDir 'game_scarlett_master.exe'
+  foreach ($k in $picked.Choice.Keys) { $c[$k] = $picked.Choice[$k] }
+  $c.Fg = [int]$c.Fg; $c.Fps = [int]$c.Fps; $c.Fast = [bool]$c.Fast
+  $c = Limit-ToCard $c
+  if ($DryRun) {
+    $playArgs = @('play', $game, '--res', [string]$c.Res, '--dlss', [string]$c.Dlss, '--fps', [string]$c.Fps)
+    if ($c.Console -eq 's') { $playArgs += '--series-s' }
+    if ([int]$c.Fg -ge 2) { $playArgs += @('--framegen', [string]$c.Fg) }
+    Write-Output "DRYRUN game: $gameDir"
+    Write-Output "DRYRUN perf: $perfOn"
+    Write-Output ("DRYRUN $(if ($warm) { 'precompile, then ' })$($c.Name): " + (($playArgs | Select-Object -Skip 2) -join ' ') + " fast=$($c.Fast) window=$($c.Window) reflex=$($c.Reflex)")
+    if ($env:RT_LAUNCHER_TEST_RUNNING) {
+      # (Testing the Stop game window: a stand-in process with a child of its own.)
+      $standIn = Start-Process powershell -ArgumentList '-NoProfile', '-Command', 'Start-Process powershell -ArgumentList ''-NoProfile'',''-Command'',''Start-Sleep 60'' -WindowStyle Hidden; Start-Sleep 60' -WindowStyle Hidden -PassThru
+      Start-Sleep 2
+      $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($standIn.Id)").Count
+      $t0 = Get-Date
+      [void](Show-RunningWindow $standIn $c.Name)
+      $left = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($standIn.Id)").Count
+      Write-Output ("DRYRUN running window: closed after {0:N0} s, stand-in ended={1}, its children before={2} after={3}" -f ((Get-Date) - $t0).TotalSeconds, $standIn.HasExited, $kids, $left)
+    }
+    exit 0
+  }
+  New-Item -ItemType Directory -Force $home2 | Out-Null
+  try { ($c | ConvertTo-Json) | Set-Content -LiteralPath $lastFile -Encoding utf8 } catch {}
+
+  # ---- first start: the shader cache and save from testing (else a copy of the Victory save) ----
+  if (-not (Test-Path -LiteralPath $cache)) {
+    if (-not $TestHome -and (Test-Path -LiteralPath $testCache)) { Write-Host 'Copying the shader cache from testing (first start only)...' -ForegroundColor Cyan; Copy-Item -LiteralPath $testCache -Destination $cache -Recurse }
+    else { New-Item -ItemType Directory -Force $cache | Out-Null }
+  }
+  if (-not (Test-Path -LiteralPath $data)) {
+    if (-not $TestHome -and (Test-Path -LiteralPath $testSave)) { Copy-Item -LiteralPath $testSave -Destination $data -Recurse }
+    elseif (Test-Path -LiteralPath $victoryData) { Copy-Item -LiteralPath $victoryData -Destination $data -Recurse }
+    else { New-Item -ItemType Directory -Force $data | Out-Null }
+  }
+
+  # ---- the command ----
   $playArgs = @('play', $game, '--res', [string]$c.Res, '--dlss', [string]$c.Dlss, '--fps', [string]$c.Fps)
   if ($c.Console -eq 's') { $playArgs += '--series-s' }
   if ([int]$c.Fg -ge 2) { $playArgs += @('--framegen', [string]$c.Fg) }
-  Write-Output "DRYRUN game: $gameDir"
-  Write-Output "DRYRUN perf: $perfOn"
-  Write-Output ("DRYRUN $(if ($warm) { 'precompile, then ' })$($c.Name): " + (($playArgs | Select-Object -Skip 2) -join ' ') + " fast=$($c.Fast) window=$($c.Window) reflex=$($c.Reflex)")
-  if ($env:RT_LAUNCHER_TEST_RUNNING) {
-    # (Testing the Stop game window: a stand-in process with a child of its own.)
-    $standIn = Start-Process powershell -ArgumentList '-NoProfile', '-Command', 'Start-Process powershell -ArgumentList ''-NoProfile'',''-Command'',''Start-Sleep 60'' -WindowStyle Hidden; Start-Sleep 60' -WindowStyle Hidden -PassThru
-    Start-Sleep 2
-    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($standIn.Id)").Count
-    $t0 = Get-Date
-    Show-RunningWindow $standIn $c.Name
-    $left = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($standIn.Id)").Count
-    Write-Output ("DRYRUN running window: closed after {0:N0} s, stand-in ended={1}, its children before={2} after={3}" -f ((Get-Date) - $t0).TotalSeconds, $standIn.HasExited, $kids, $left)
+  $sets = [ordered]@{
+    VICTORY_PIPELINE_SAMPLER_TABLE = '1'
+    VICTORY_FULLSCREEN = $(if ($c.Window -eq 'full') { '1' } else { '0' })
+    # Discord: "Playing GTA VI" with the logo; the second line names the preset. '0' turns it off.
+    VICTORY_DISCORD = '1'
+    VICTORY_DISCORD_STATE = "$($c.Name) preset$(if ([int]$c.Fg -ge 2) { ", $($c.Fg)x frame gen" })"
   }
-  exit 0
-}
-New-Item -ItemType Directory -Force $home2 | Out-Null
-try { ($c | ConvertTo-Json) | Set-Content -LiteralPath $lastFile -Encoding utf8 } catch {}
-
-# ---- first start: the shader cache and save from testing (else a copy of the Victory save) ----
-if (-not (Test-Path -LiteralPath $cache)) {
-  if (-not $TestHome -and (Test-Path -LiteralPath $testCache)) { Write-Host 'Copying the shader cache from testing (first start only)...' -ForegroundColor Cyan; Copy-Item -LiteralPath $testCache -Destination $cache -Recurse }
-  else { New-Item -ItemType Directory -Force $cache | Out-Null }
-}
-if (-not (Test-Path -LiteralPath $data)) {
-  if (-not $TestHome -and (Test-Path -LiteralPath $testSave)) { Copy-Item -LiteralPath $testSave -Destination $data -Recurse }
-  elseif (Test-Path -LiteralPath $victoryData) { Copy-Item -LiteralPath $victoryData -Destination $data -Recurse }
-  else { New-Item -ItemType Directory -Force $data | Out-Null }
-}
-
-# ---- the command ----
-$playArgs = @('play', $game, '--res', [string]$c.Res, '--dlss', [string]$c.Dlss, '--fps', [string]$c.Fps)
-if ($c.Console -eq 's') { $playArgs += '--series-s' }
-if ([int]$c.Fg -ge 2) { $playArgs += @('--framegen', [string]$c.Fg) }
-$sets = [ordered]@{
-  VICTORY_PIPELINE_SAMPLER_TABLE = '1'
-  VICTORY_FULLSCREEN = $(if ($c.Window -eq 'full') { '1' } else { '0' })
-  # Discord: "Playing GTA VI" with the logo; the second line names the preset. '0' turns it off.
-  VICTORY_DISCORD = '1'
-  VICTORY_DISCORD_STATE = "$($c.Name) preset$(if ([int]$c.Fg -ge 2) { ", $($c.Fg)x frame gen" })"
-}
-if ($c.Reflex -ne 'off') { $sets.VICTORY_REFLEX = $c.Reflex }
-if ($c.Fast) {
-  $fast = 'VICTORY_PIPELINE_WAIT_ONCE=1 VICTORY_PIPELINE_WAIT_BACKLOG=64 VICTORY_PIPELINE_SLOW_WORKERS=8 ' +
-          'VICTORY_TEXTURE_LOOK_ONCE=1 VICTORY_TEXTURE_READ_AHEAD=1 VICTORY_STAGING_NO_ZERO=1 ' +
-          'VICTORY_SEND_COPIED_FIND=1 VICTORY_FILES_BUFFERED=1 ' +
-          'VICTORY_MEMORY_FRESH=1 VICTORY_MEMORY_ARENAS_AHEAD=1 VICTORY_MEMORY_QUIET=1 ' +
-          'VICTORY_MEMORY_LAND_SENT=1 VICTORY_MEMORY_ASK_RUNS=1 VICTORY_MEMORY_LEAN=1 ' +
-          'VICTORY_MEMORY_DIRTY=1 VICTORY_MEMORY_BUFFER_FAULTS=1 VICTORY_MEMORY_FAULT_PAGES=40000 ' +
-          'VICTORY_REFRESH_PROBE_US=300 VICTORY_DECLARE_ACROSS_LISTS=1 VICTORY_REFRESH_PROBE_TEXTURES=1 ' +
-          'VICTORY_PIPELINE_PIECES=1 VICTORY_PIPELINE_PIECES_REFUSE_UNTRANSLATED=1 VICTORY_PIPELINE_PIECES_ONLY=graphics ' +
-          'VICTORY_REFRESH_SET=1 VICTORY_TITLE_WRITE_RANGE=1 VICTORY_UNDER_PARTS=1 VICTORY_SEND_THREAD=1'
-  foreach ($kv in $fast -split ' ' | Where-Object { $_ }) { $k, $v = $kv -split '=', 2; $sets[$k] = $v }
-}
-foreach ($k in $sets.Keys) { $playArgs += @('--set', "$k=$($sets[$k])") }
-
-# The F1 menu's own picture choices would win over this launcher's: dropped, every other F1 choice kept.
-$menuFile = Join-Any $home2 'victory-settings.txt'
-if (Test-Path -LiteralPath $menuFile) {
-  $drop = '^(VICTORY_MENU_(RES|DLSS|FRAMEGEN|FPS|CONSOLE)|VICTORY_FULLSCREEN|VICTORY_REFLEX)='
-  (Get-Content -LiteralPath $menuFile) | Where-Object { $_ -notmatch $drop } | Set-Content -LiteralPath $menuFile -Encoding ascii
-}
-
-Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item "Env:$($_.Name)" }
-$env:VICTORY_HOME = $home2
-$env:VICTORY_GAME_DIR = $gameDir
-$env:VICTORY_CACHE_DIR = $cache
-$env:VICTORY_DATA_DIR = $data
-# NVIDIA's files: VICTORY_STREAMLINE_DIR in this window, else a game's signed copies (Cyberpunk 2077), else
-# victory play's own search (nvidia-sdk beside it or in its folder; it offers NVIDIA's download).
-$slFound = @($userSl, $sl,
-             'C:\Program Files (x86)\Steam\steamapps\common\Cyberpunk 2077\bin\x64') |
-  Where-Object { $_ -and (Test-Path -LiteralPath (Join-Any $_ 'sl.interposer.dll')) } | Select-Object -First 1
-if ($slFound) { $env:VICTORY_STREAMLINE_DIR = $slFound }
-
-# ---- Precompile, then play (Kemerd's `victory precompile`): every shader translated and the pipelines of
-# earlier runs made, with this preset's own settings (some are in the shader cache's key), without starting
-# the game. It goes on where it stopped.
-if ($warm) {
-  # Progress as it comes (the program's own lines, not its log).
-  $show = { process { $l = "$_" -replace '\x1b\[[0-9;]*m', ''; if ($l -and $l -notmatch '^\S+\s+(INFO|DEBUG|TRACE|WARN)\s') { Write-Host "  $l" } } }
-  $ErrorActionPreference = 'Continue'
-  Push-Location -LiteralPath $root
-  Write-Host ''
-  Write-Host "Precompiling for $($c.Name): every shader, then the pipelines earlier runs used (a minute or a few)..." -ForegroundColor Cyan
-  Write-Host '  Closing this window stops it; the next precompile goes on where it stopped.'
-  $pre = @('precompile') + @($playArgs | Select-Object -Skip 1)
-  & $exe @pre 2>&1 | & $show
-  # 3 and 4: finished, with shaders that could not be translated or pipelines left (as PRECOMPILE.cmd reads them).
-  $warmOk = $LASTEXITCODE -in 0, 3, 4
-  Pop-Location
-  $ErrorActionPreference = 'Stop'
-  if ($warmOk) { Write-Host 'Precompile done. Starting the game.' -ForegroundColor Green }
-  else {
-    Write-Host "The precompile stopped (status $LASTEXITCODE); what it did is kept." -ForegroundColor Yellow
-    if ((Read-Host 'Start the game anyway? [Enter = yes, N = no]') -match '^[nN]') { exit 0 }
+  if ($c.Reflex -ne 'off') { $sets.VICTORY_REFLEX = $c.Reflex }
+  if ($c.Fast) {
+    $fast = 'VICTORY_PIPELINE_WAIT_ONCE=1 VICTORY_PIPELINE_WAIT_BACKLOG=64 VICTORY_PIPELINE_SLOW_WORKERS=8 ' +
+            'VICTORY_TEXTURE_LOOK_ONCE=1 VICTORY_TEXTURE_READ_AHEAD=1 VICTORY_STAGING_NO_ZERO=1 ' +
+            'VICTORY_SEND_COPIED_FIND=1 VICTORY_FILES_BUFFERED=1 ' +
+            'VICTORY_MEMORY_FRESH=1 VICTORY_MEMORY_ARENAS_AHEAD=1 VICTORY_MEMORY_QUIET=1 ' +
+            'VICTORY_MEMORY_LAND_SENT=1 VICTORY_MEMORY_ASK_RUNS=1 VICTORY_MEMORY_LEAN=1 ' +
+            'VICTORY_MEMORY_DIRTY=1 VICTORY_MEMORY_BUFFER_FAULTS=1 VICTORY_MEMORY_FAULT_PAGES=40000 ' +
+            'VICTORY_REFRESH_PROBE_US=300 VICTORY_DECLARE_ACROSS_LISTS=1 VICTORY_REFRESH_PROBE_TEXTURES=1 ' +
+            'VICTORY_PIPELINE_PIECES=1 VICTORY_PIPELINE_PIECES_REFUSE_UNTRANSLATED=1 VICTORY_PIPELINE_PIECES_ONLY=graphics ' +
+            'VICTORY_REFRESH_SET=1 VICTORY_TITLE_WRITE_RANGE=1 VICTORY_UNDER_PARTS=1 VICTORY_SEND_THREAD=1'
+    foreach ($kv in $fast -split ' ' | Where-Object { $_ }) { $k, $v = $kv -split '=', 2; $sets[$k] = $v }
   }
-}
+  foreach ($k in $sets.Keys) { $playArgs += @('--set', "$k=$($sets[$k])") }
 
-Write-Host ''
-Write-Host "Starting ($($c.Name)). F1 settings, F3 stats. Logs: $home2\logs" -ForegroundColor Cyan
-Write-Host 'The first minutes of a new preset stutter while its shaders are made; they are kept for next time.'
-$ErrorActionPreference = 'Continue'
-# In this console window, not through a filter: `victory play` asks questions on a line of their own
-# (download NVIDIA's DLSS files? AMD's FSR 3 files? Direct3D 12's update? MFG Unlocker?), and a filter
-# would hold them back until the line ends: the start looked frozen, waiting for an answer not shown.
-# Meanwhile a small window offers Stop game.
-$started = Get-Date
-$argLine = ($playArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-$proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $root -NoNewWindow -PassThru
-$null = $proc.Handle   # (so its exit code can be read once it ends)
-Show-RunningWindow $proc $c.Name
-$proc.WaitForExit()
-$code = $proc.ExitCode
-Write-Host "VIctory-NVIDIA-RT exited (code $code)." -ForegroundColor Cyan
-if ($perfOn) {
-  $runLog = Get-ChildItem -LiteralPath (Join-Any $home2 'logs') -Filter '*play-*.log' -ErrorAction SilentlyContinue |
-    Where-Object { $_.LastWriteTime -ge $started } | Sort-Object LastWriteTime | Select-Object -Last 1
-  $logger = Join-Any $PSScriptRoot 'Perf Logger.ps1'
-  if ($runLog -and (Test-Path -LiteralPath $logger)) {
+  # The F1 menu's own picture choices would win over this launcher's: dropped, every other F1 choice kept.
+  $menuFile = Join-Any $home2 'victory-settings.txt'
+  if (Test-Path -LiteralPath $menuFile) {
+    $drop = '^(VICTORY_MENU_(RES|DLSS|FRAMEGEN|FPS|CONSOLE)|VICTORY_FULLSCREEN|VICTORY_REFLEX)='
+    (Get-Content -LiteralPath $menuFile) | Where-Object { $_ -notmatch $drop } | Set-Content -LiteralPath $menuFile -Encoding ascii
+  }
+
+  Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+  $env:VICTORY_HOME = $home2
+  $env:VICTORY_GAME_DIR = $gameDir
+  $env:VICTORY_CACHE_DIR = $cache
+  $env:VICTORY_DATA_DIR = $data
+  # NVIDIA's files: VICTORY_STREAMLINE_DIR in this window, else a game's signed copies (Cyberpunk 2077), else
+  # victory play's own search (nvidia-sdk beside it or in its folder; it offers NVIDIA's download).
+  $slFound = @($userSl, $sl,
+               'C:\Program Files (x86)\Steam\steamapps\common\Cyberpunk 2077\bin\x64') |
+    Where-Object { $_ -and (Test-Path -LiteralPath (Join-Any $_ 'sl.interposer.dll')) } | Select-Object -First 1
+  if ($slFound) { $env:VICTORY_STREAMLINE_DIR = $slFound }
+
+  # ---- Precompile, then play (Kemerd's `victory precompile`): every shader translated and the pipelines of
+  # earlier runs made, with this preset's own settings (some are in the shader cache's key), without starting
+  # the game. It goes on where it stopped.
+  if ($warm) {
+    # Progress as it comes (the program's own lines, not its log).
+    $show = { process { $l = "$_" -replace '\x1b\[[0-9;]*m', ''; if ($l -and $l -notmatch '^\S+\s+(INFO|DEBUG|TRACE|WARN)\s') { Write-Host "  $l" } } }
+    $ErrorActionPreference = 'Continue'
+    Push-Location -LiteralPath $root
     Write-Host ''
-    Write-Host 'Performance report (the launcher''s toggle switches it off):' -ForegroundColor Cyan
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $logger -Log $runLog.FullName -Preset $c.Name -VictoryHome $home2 -NoPause
-  } elseif (-not $runLog) { Write-Host 'No log of this run to report on.' -ForegroundColor Yellow }
+    Write-Host "Precompiling for $($c.Name): every shader, then the pipelines earlier runs used (a minute or a few)..." -ForegroundColor Cyan
+    Write-Host '  Closing this window stops it; the next precompile goes on where it stopped.'
+    $pre = @('precompile') + @($playArgs | Select-Object -Skip 1)
+    & $exe @pre 2>&1 | & $show
+    # 3 and 4: finished, with shaders that could not be translated or pipelines left (as PRECOMPILE.cmd reads them).
+    $warmOk = $LASTEXITCODE -in 0, 3, 4
+    Pop-Location
+    $ErrorActionPreference = 'Stop'
+    if ($warmOk) { Write-Host 'Precompile done. Starting the game.' -ForegroundColor Green }
+    else {
+      Write-Host "The precompile stopped (status $LASTEXITCODE); what it did is kept." -ForegroundColor Yellow
+      if ((Read-Host 'Start the game anyway? [Enter = yes, N = no]') -match '^[nN]') { $lastRun = 'Last run: the precompile stopped, and the game was not started.'; continue }
+    }
+  }
+
+  Write-Host ''
+  Write-Host "Starting ($($c.Name)). F1 settings, F3 stats. Logs: $home2\logs" -ForegroundColor Cyan
+  Write-Host 'The first minutes of a new preset stutter while its shaders are made; they are kept for next time.'
+  $ErrorActionPreference = 'Continue'
+  # In this console window, not through a filter: `victory play` asks questions on a line of their own
+  # (download NVIDIA's DLSS files? AMD's FSR 3 files? Direct3D 12's update? MFG Unlocker?), and a filter
+  # would hold them back until the line ends: the start looked frozen, waiting for an answer not shown.
+  # Meanwhile a small window offers Stop game.
+  $started = Get-Date
+  $argLine = ($playArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+  $proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $root -NoNewWindow -PassThru
+  $null = $proc.Handle   # (so its exit code can be read once it ends)
+  $stopped = Show-RunningWindow $proc $c.Name
+  $proc.WaitForExit()
+  $code = $proc.ExitCode
+  $minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes)
+  Write-Host "VIctory-NVIDIA-RT exited (code $code)." -ForegroundColor Cyan
+  $howLong = if ($minutes -lt 1) { 'under a minute' } else { "$minutes min" }
+  $howEnded = if ($stopped) { 'stopped with Stop game' } elseif ($code -eq 0) { 'closed normally' } else { "ended with code $code" }
+  $lastRun = "Last run: $($c.Name), $howLong, $howEnded."
+  $perfResult = Join-Any (Join-Any $home2 'perf') 'last-result.txt'
+  Remove-Item -LiteralPath $perfResult -ErrorAction SilentlyContinue
+  if ($perfOn) {
+    $runLog = Get-ChildItem -LiteralPath (Join-Any $home2 'logs') -Filter '*play-*.log' -ErrorAction SilentlyContinue |
+      Where-Object { $_.LastWriteTime -ge $started } | Sort-Object LastWriteTime | Select-Object -Last 1
+    $logger = Join-Any $PSScriptRoot 'Perf Logger.ps1'
+    if ($runLog -and (Test-Path -LiteralPath $logger)) {
+      # The report is made quietly and kept; the launcher shows it and asks whether to upload it.
+      Write-Host 'Making the performance report...' -ForegroundColor Cyan
+      $readResult = { if (Test-Path -LiteralPath $perfResult) { ([string](Get-Content -LiteralPath $perfResult -Raw)).Trim() } else { 'no answer from the logger' } }
+      & powershell -NoProfile -ExecutionPolicy Bypass -File $logger -Log $runLog.FullName -Preset $c.Name -VictoryHome $home2 -Quiet -NoUpload -ResultFile $perfResult
+      $said = & $readResult
+      $kept = Get-ChildItem -LiteralPath (Join-Any $home2 'perf') -Filter '*.json' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $started } | Sort-Object LastWriteTime | Select-Object -Last 1
+      if ($kept -and $said -like 'kept*') {
+        $ask = Show-ReportDialog $kept.FullName
+        if ($ask.Send) {
+          Write-Host 'Uploading the performance report...' -ForegroundColor Cyan
+          $relayArgs = if ($env:RT_LAUNCHER_TEST_RELAY) { @('-Relay', $env:RT_LAUNCHER_TEST_RELAY) } else { @() }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $logger -Send $kept.FullName -Note $ask.Note -VictoryHome $home2 -Quiet -ResultFile $perfResult @relayArgs
+          $said = & $readResult
+        } else { $said = 'kept on this PC, not uploaded' }
+      } elseif ($said -like 'stopped*') { $said = "none ($($said -replace '^stopped: ', ''))" }
+      $lastRun += " Performance report: $said."
+    } elseif (-not $runLog) {
+      Write-Host 'No log of this run to report on.' -ForegroundColor Yellow
+      $lastRun += ' Performance report: no log of this run.'
+    }
+  }
+  Write-Host 'Back to the launcher window.' -ForegroundColor Cyan
 }
-Read-Host 'Enter to close' | Out-Null
