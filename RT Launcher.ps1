@@ -270,14 +270,219 @@ namespace RtLauncher {
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 try { [void][RtLauncher.Console]::SetProcessDPIAware() } catch {}
 [System.Windows.Forms.Application]::EnableVisualStyles()
+try {
+  Add-Type -Namespace RtLauncher -Name Dwm -MemberDefinition '[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(System.IntPtr hwnd, int attribute, ref int value, int size);'
+} catch {}
+
+# ---- theme: System (as Windows' apps are), Light or Dark; kept in launcher-theme.txt ----
+$themeFile = Join-Any $home2 'launcher-theme.txt'
+$themeNames = @('System', 'Light', 'Dark')
+function Get-ThemeName {
+  $t = $null
+  try { if (Test-Path -LiteralPath $themeFile) { $t = ([string](Get-Content -LiteralPath $themeFile -TotalCount 1)).Trim() } } catch {}
+  if ($env:RT_LAUNCHER_TEST_THEME) { $t = $env:RT_LAUNCHER_TEST_THEME }
+  if ($t -in $themeNames) { $t } else { 'System' }
+}
+function Test-WindowsDark {
+  try { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0 } catch { $false }
+}
+function New-Rgb([int]$r, [int]$g, [int]$b) { [System.Drawing.Color]::FromArgb($r, $g, $b) }
+function Get-Palette([string]$name) {
+  $isDark = $name -eq 'Dark' -or ($name -eq 'System' -and (Test-WindowsDark))
+  if ($isDark) {
+    @{ Dark = $true; Back = (New-Rgb 32 34 38); Band = (New-Rgb 20 22 25); Text = (New-Rgb 232 232 232); Sub = (New-Rgb 160 164 170)
+       Field = (New-Rgb 45 48 54); Button = (New-Rgb 56 60 67); Border = (New-Rgb 84 88 96); Off = (New-Rgb 56 60 67)
+       Warn = (New-Rgb 240 170 70); Bad = (New-Rgb 255 120 120); Ok = (New-Rgb 130 205 95); Accent = (New-Rgb 118 185 0)
+       Disabled = (New-Rgb 70 74 80); Stop = (New-Rgb 200 55 55); Highlight = (New-Rgb 58 86 130) }
+  } else {
+    @{ Dark = $false; Back = [System.Drawing.Color]::White; Band = (New-Rgb 30 33 38); Text = (New-Rgb 30 30 30); Sub = (New-Rgb 110 110 110)
+       Field = [System.Drawing.Color]::White; Button = (New-Rgb 240 240 240); Border = (New-Rgb 190 190 190); Off = (New-Rgb 235 235 235)
+       Warn = (New-Rgb 176 96 0); Bad = (New-Rgb 190 30 30); Ok = (New-Rgb 40 130 40); Accent = (New-Rgb 118 185 0)
+       Disabled = [System.Drawing.Color]::Silver; Stop = (New-Rgb 196 43 43); Highlight = (New-Rgb 0 120 215) }
+  }
+}
+# Windows' own title bar in the theme's shade (Windows 10 2004 and later; elsewhere nothing happens).
+function Set-TitleBar($window, [bool]$dark) {
+  try { $v = [int]$dark; [void][RtLauncher.Dwm]::DwmSetWindowAttribute($window.Handle, 20, [ref]$v, 4) } catch {}
+}
+
+# ---- saves: the same zip as the F1 menu's EXPORT SAVE (saves and storage of <data>\<title id>, the game's
+# own settings left out), and an import put where IMPORT SAVE puts it (import-pending): the game puts it in
+# place at its next start, after zipping the save it replaces into the game folder's Saves.
+$saveUser = '0009000000000001'
+$saveScid = '00000000-0000-0000-0000-00007952987a'
+function Get-SaveTitleDir {
+  $found = Get-ChildItem -LiteralPath $data -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path -LiteralPath (Join-Any $_.FullName 'saves') -PathType Container } | Select-Object -First 1
+  if ($found) { $found.FullName } else { Join-Any $data '7952987A' }
+}
+function Test-SettingsName([string]$n) { $n -like 'SettingsProfileSettings*' }
+function Export-Save([string]$zipPath) {
+  Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+  $t = Get-SaveTitleDir
+  if (-not (Test-Path -LiteralPath (Join-Any $t 'saves') -PathType Container)) { throw 'There is no save yet: play until the game has saved once.' }
+  $part = "$zipPath.part"
+  Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+  $stream = [IO.File]::Open($part, [IO.FileMode]::CreateNew)
+  $zip = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
+  try {
+    foreach ($name in 'saves', 'storage') {
+      $from = Join-Any $t $name
+      if (-not (Test-Path -LiteralPath $from -PathType Container)) { continue }
+      [void]$zip.CreateEntry("$name/")
+      foreach ($item in Get-ChildItem -LiteralPath $from -Recurse -Force) {
+        $rel = $item.FullName.Substring($from.Length).TrimStart('\').Replace('\', '/')
+        if (@($rel -split '/' | Where-Object { Test-SettingsName $_ }).Count) { continue }
+        if ($item.PSIsContainer) { [void]$zip.CreateEntry("$name/$rel/") }
+        else { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $item.FullName, "$name/$rel") }
+      }
+    }
+  } finally { $zip.Dispose(); $stream.Dispose() }
+  Move-Item -LiteralPath $part -Destination $zipPath -Force
+}
+# Where an entry of a save zip goes in <data>\<title id> (as the program's own import reads zips:
+# `saves/...` or `storage/...` with at most one folder around them, or a zip that starts inside
+# `saves`); $null for anything else.
+function Get-SavePlace([string]$name) {
+  $parts = @($name -split '/' | Where-Object { $_ -and $_ -ne '.' })
+  foreach ($q in $parts) { if ($q -eq '..' -or $q -match '[<>:"|?*\x00-\x1f]' -or $q -match '[ .]$') { throw "$name is not a name a save has" } }
+  if (@($parts | Where-Object { Test-SettingsName $_ }).Count) { return $null }
+  $from = { param($at) if ($at -lt $parts.Count) { @($parts[$at..($parts.Count - 1)]) } else { @() } }
+  for ($i = 0; $i -lt [Math]::Min(2, $parts.Count); $i++) {
+    foreach ($k in 'saves', 'storage') { if ($parts[$i] -ieq $k) { return ((@($k) + (& $from ($i + 1))) -join '\') } }
+  }
+  $first = [Math]::Min(3, $parts.Count)
+  for ($i = 0; $i -lt $first; $i++) { if ($parts[$i] -ieq $saveUser) { return ((@('saves') + (& $from $i)) -join '\') } }
+  for ($i = 0; $i -lt $first; $i++) { if ($parts[$i] -ieq $saveScid) { return ((@('saves', $saveUser) + (& $from $i)) -join '\') } }
+  for ($i = 0; $i -lt $first; $i++) { if ($parts[$i] -match '^[^~]+~[0-9A-Fa-f]{16}$') { return ((@('saves', $saveUser, $saveScid) + (& $from $i)) -join '\') } }
+  $null
+}
+function Import-Save([string]$zipPath) {
+  Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+  $t = Get-SaveTitleDir
+  New-Item -ItemType Directory -Force $t | Out-Null
+  $scratch = Join-Any $t "import-staging-launcher-$PID"
+  Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force $scratch | Out-Null
+  try {
+    $zip = [IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+      foreach ($e in $zip.Entries) {
+        $rel = Get-SavePlace $e.FullName
+        if (-not $rel) { continue }
+        $to = Join-Any $scratch $rel
+        if ($e.FullName.EndsWith('/')) { New-Item -ItemType Directory -Force $to | Out-Null; continue }
+        New-Item -ItemType Directory -Force (Split-Path $to -Parent) | Out-Null
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $to, $true)
+      }
+    } finally { $zip.Dispose() }
+    if (-not (Test-Path -LiteralPath (Join-Any $scratch 'saves') -PathType Container)) { throw 'There is no save in that zip (no saves folder and no save files).' }
+    $pending = Join-Any $t 'import-pending'
+    Remove-Item -LiteralPath $pending -Recurse -Force -ErrorAction SilentlyContinue
+    Move-Item -LiteralPath $scratch -Destination $pending
+  } catch {
+    Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+    throw
+  }
+}
+
+# ---- Stop game: the game, and the helper processes it started, ended at once (as Task Manager's End task) ----
+function Stop-GameTree([int]$id) {
+  $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+  $ids = New-Object System.Collections.Generic.List[int]
+  $ids.Add($id)
+  for ($i = 0; $i -lt $ids.Count; $i++) { foreach ($p in $all) { if ($p.ParentProcessId -eq $ids[$i] -and -not $ids.Contains([int]$p.ProcessId)) { $ids.Add([int]$p.ProcessId) } } }
+  for ($i = $ids.Count - 1; $i -ge 0; $i--) { Stop-Process -Id $ids[$i] -Force -ErrorAction SilentlyContinue }
+}
+# The small window shown while the game runs: its preset, and Stop game. It closes by itself when the game ends.
+function Show-RunningWindow($proc, [string]$preset) {
+  $pal = Get-Palette (Get-ThemeName)
+  $f = New-Object System.Windows.Forms.Form
+  $f.Text = 'Game running'; $f.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+  $f.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+  $f.FormBorderStyle = 'FixedSingle'; $f.MaximizeBox = $false; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'
+  $f.BackColor = $pal.Back; $f.StartPosition = 'Manual'
+  try { $f.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe) } catch {}
+  $t = New-Object System.Windows.Forms.TableLayoutPanel
+  $t.ColumnCount = 1; $t.AutoSize = $true; $t.Padding = New-Object System.Windows.Forms.Padding(16, 12, 16, 14)
+  $head = New-Object System.Windows.Forms.Label
+  $head.AutoSize = $true; $head.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold); $head.ForeColor = $pal.Text
+  $head.Text = "Playing: $preset"
+  $note = New-Object System.Windows.Forms.Label
+  $note.AutoSize = $true; $note.MaximumSize = New-Object System.Drawing.Size(380, 0); $note.ForeColor = $pal.Sub
+  $note.Font = New-Object System.Drawing.Font('Segoe UI', 9); $note.Margin = New-Object System.Windows.Forms.Padding(0, 4, 0, 10)
+  $note.Text = "Stop game ends it at once, as Task Manager's End task does: what the game has not saved is lost. Questions the game asks show in the console window."
+  $stop = New-Object System.Windows.Forms.Button
+  $stop.Text = 'Stop game'; $stop.AutoSize = $true; $stop.FlatStyle = 'Flat'
+  $stop.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+  $stop.BackColor = $pal.Stop; $stop.ForeColor = [System.Drawing.Color]::White; $stop.FlatAppearance.BorderColor = $pal.Stop
+  $stop.Padding = New-Object System.Windows.Forms.Padding(16, 3, 16, 3)
+  $t.Controls.Add($head); $t.Controls.Add($note); $t.Controls.Add($stop)
+  $f.Controls.Add($t)
+  $tick = New-Object System.Windows.Forms.Timer
+  $tick.Interval = 1000
+  $run = @{ Asked = $null }
+  $tick.Add_Tick({
+    if ($proc.HasExited) { $tick.Stop(); $f.Close(); return }
+    if ($run.Asked -and ((Get-Date) - $run.Asked).TotalSeconds -ge 15) {
+      $run.Asked = $null
+      $note.Text = "Windows could not end the game: it is stuck inside the graphics driver or Windows itself. Save what you can in other programs and restart the PC (if Restart does not work, hold the power button)."
+      $note.ForeColor = $pal.Bad
+    }
+  })
+  $stop.Add_Click({
+    if (-not $env:RT_LAUNCHER_TEST_RUNNING) {
+      $a = [System.Windows.Forms.MessageBox]::Show($f, "Stop the game now? What it has not saved is lost.", 'Stop game', 'YesNo', 'Warning')
+      if ($a -ne 'Yes') { return }
+    }
+    $stop.Enabled = $false; $stop.Text = 'Stopping...'
+    $run.Asked = Get-Date
+    Stop-GameTree $proc.Id
+  })
+  $f.Add_Shown({
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $f.Location = New-Object System.Drawing.Point(($area.Right - $f.Width - 24), ($area.Bottom - $f.Height - 24))
+    Set-TitleBar $f $pal.Dark
+    if ($env:RT_LAUNCHER_TEST_SHOT2) {
+      $bmp = New-Object System.Drawing.Bitmap($f.Width, $f.Height)
+      $f.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
+      $bmp.Save($env:RT_LAUNCHER_TEST_SHOT2, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+    }
+    if ($env:RT_LAUNCHER_TEST_RUNNING -eq 'stop') { $stop.PerformClick() }
+  })
+  $tick.Start()
+  [void]$f.ShowDialog()
+  $tick.Stop(); $tick.Dispose(); $f.Dispose()
+}
 
 function Show-LauncherWindow {
-  $green = [System.Drawing.Color]::FromArgb(118, 185, 0)
-  $dark = [System.Drawing.Color]::FromArgb(30, 33, 38)
-  $grey = [System.Drawing.Color]::FromArgb(110, 110, 110)
-  $warn = [System.Drawing.Color]::FromArgb(176, 96, 0)
-  $bad = [System.Drawing.Color]::FromArgb(190, 30, 30)
-  $ok = [System.Drawing.Color]::FromArgb(40, 130, 40)
+  $state = @{ Busy = $false; Game = $script:gameDir; Action = 'close'; Theme = (Get-ThemeName) }
+  $state.Pal = Get-Palette $state.Theme
+  $green = $state.Pal.Accent
+  $roles = @{}
+  $drawCombo = {
+    $box = $this; $e = $_
+    if ($e.Index -lt 0) { return }
+    $pal = $state.Pal
+    $onBand = $box.Tag -eq 'band'
+    $field = if ($onBand) { New-Rgb 45 48 54 } elseif ($box.Enabled) { $pal.Field } else { $pal.Back }
+    $text = if ($onBand) { [System.Drawing.Color]::Gainsboro } elseif ($box.Enabled) { $pal.Text } else { $pal.Sub }
+    $edit = ($e.State -band [System.Windows.Forms.DrawItemState]::ComboBoxEdit) -ne 0
+    $picked = ($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0
+    $back = if ($picked -and -not $edit) { $pal.Highlight } else { $field }
+    if ($picked -and -not $edit) { $text = [System.Drawing.Color]::White }
+    $brush = New-Object System.Drawing.SolidBrush($back)
+    $e.Graphics.FillRectangle($brush, $e.Bounds); $brush.Dispose()
+    $r = New-Object System.Drawing.Rectangle(($e.Bounds.X + 3), $e.Bounds.Y, ($e.Bounds.Width - 3), $e.Bounds.Height)
+    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, [string]$box.Items[$e.Index], $box.Font, $r, $text,
+      [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor [System.Windows.Forms.TextFormatFlags]::Left -bor [System.Windows.Forms.TextFormatFlags]::EndEllipsis)
+  }
+  $ownerDraw = {
+    param($box)
+    $box.DrawMode = 'OwnerDrawFixed'
+    $box.ItemHeight = [System.Windows.Forms.TextRenderer]::MeasureText('Xg', $box.Font).Height + 8
+    $box.Add_DrawItem($drawCombo)
+  }
   $font = New-Object System.Drawing.Font('Segoe UI', 10)
   $bold = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
   $small = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -291,7 +496,7 @@ function Show-LauncherWindow {
   $form.MaximizeBox = $false
   $form.AutoSize = $true
   $form.AutoSizeMode = 'GrowAndShrink'
-  $form.BackColor = [System.Drawing.Color]::White
+  $form.BackColor = $state.Pal.Back
   try { $form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe) } catch {}
   $tips = New-Object System.Windows.Forms.ToolTip
   $tips.AutoPopDelay = 20000
@@ -305,21 +510,39 @@ function Show-LauncherWindow {
 
   # The band at the top: the name and this PC.
   $band = New-Object System.Windows.Forms.TableLayoutPanel
-  $band.ColumnCount = 1; $band.AutoSize = $true; $band.Dock = 'Fill'
-  $band.BackColor = $dark
+  $band.ColumnCount = 2; $band.AutoSize = $true; $band.Dock = 'Fill'
+  [void]$band.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+  [void]$band.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::AutoSize)))
+  $band.BackColor = $state.Pal.Band
   $band.Padding = New-Object System.Windows.Forms.Padding(16, 12, 16, 12)
   $band.Margin = New-Object System.Windows.Forms.Padding(0)
   $title = New-Object System.Windows.Forms.Label
   $title.Text = 'VIctory-NVIDIA-RT'; $title.AutoSize = $true
   $title.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 16)
   $title.ForeColor = $green
-  $band.Controls.Add($title)
+  $band.Controls.Add($title, 0, 0)
+  $themeRow = New-Object System.Windows.Forms.FlowLayoutPanel
+  $themeRow.AutoSize = $true; $themeRow.WrapContents = $false; $themeRow.Anchor = 'Top, Right'
+  $themeRow.Margin = New-Object System.Windows.Forms.Padding(12, 4, 0, 0)
+  $themeLabel = New-Object System.Windows.Forms.Label
+  $themeLabel.Text = 'Theme'; $themeLabel.AutoSize = $true; $themeLabel.ForeColor = [System.Drawing.Color]::Gainsboro
+  $themeLabel.Font = $small; $themeLabel.Margin = New-Object System.Windows.Forms.Padding(0, 6, 6, 0)
+  $themeBox = New-Object System.Windows.Forms.ComboBox
+  $themeBox.DropDownStyle = 'DropDownList'; $themeBox.Width = 100; $themeBox.FlatStyle = 'Flat'; $themeBox.Font = $small
+  $themeBox.BackColor = (New-Rgb 45 48 54); $themeBox.ForeColor = [System.Drawing.Color]::Gainsboro
+  foreach ($n in $themeNames) { [void]$themeBox.Items.Add($n) }
+  $themeBox.SelectedItem = $state.Theme
+  $themeBox.Tag = 'band'
+  & $ownerDraw $themeBox
+  $tips.SetToolTip($themeBox, 'The launcher''s colours. System: dark when Windows'' apps are dark.')
+  $themeRow.Controls.Add($themeLabel); $themeRow.Controls.Add($themeBox)
+  $band.Controls.Add($themeRow, 1, 0)
   $vram = if ($spec.VramGb) { " ($($spec.VramGb) GB)" } else { '' }
   $fgText = switch ($spec.MaxFg) { 4 { 'DLSS and frame generation up to 4x' } 2 { if ($spec.FgKind -eq 'FSR 3') { 'DLSS, and 2x frame generation by AMD FSR 3' } else { 'DLSS and 2x frame generation' } } default { 'no DLSS or frame generation' } }
   $pc = New-Object System.Windows.Forms.Label
   $pc.AutoSize = $true; $pc.ForeColor = [System.Drawing.Color]::Gainsboro; $pc.Font = $small
   $pc.Text = "$($spec.Gpu)${vram}: $fgText`n$($spec.Cpu)$(if ($spec.Cores) { ", $($spec.Cores) cores / $($spec.Threads) threads" })`n$(if ($spec.RamGb) { "$($spec.RamGb) GB of memory" } else { 'memory: unknown' })"
-  $band.Controls.Add($pc)
+  $band.Controls.Add($pc, 0, 1)
   $page.Controls.Add($band)
 
   $body = New-Object System.Windows.Forms.TableLayoutPanel
@@ -342,7 +565,7 @@ function Show-LauncherWindow {
   if ($spec.RamGb -and $spec.RamGb -lt 30) { $warnings += "$($spec.RamGb) GB of memory: 32 GB or more is needed; it may not start or may stop part way." }
   foreach ($w in $warnings) {
     $l = New-Object System.Windows.Forms.Label
-    $l.Text = $w; $l.AutoSize = $true; $l.MaximumSize = New-Object System.Drawing.Size(660, 0); $l.ForeColor = $warn
+    $l.Text = $w; $l.AutoSize = $true; $l.MaximumSize = New-Object System.Drawing.Size(660, 0); $roles[$l] = 'warn'
     $l.Margin = New-Object System.Windows.Forms.Padding(0, 8, 0, 0)
     $body.Controls.Add($l)
   }
@@ -352,7 +575,7 @@ function Show-LauncherWindow {
   $gameRow = New-Object System.Windows.Forms.TableLayoutPanel
   $gameRow.ColumnCount = 2; $gameRow.AutoSize = $true; $gameRow.Margin = New-Object System.Windows.Forms.Padding(0)
   $gamePath = New-Object System.Windows.Forms.TextBox
-  $gamePath.ReadOnly = $true; $gamePath.Width = 470; $gamePath.TabStop = $false; $gamePath.BackColor = [System.Drawing.Color]::White
+  $gamePath.ReadOnly = $true; $gamePath.Width = 470; $gamePath.TabStop = $false
   $gamePath.Anchor = 'Left'
   $chooseGame = New-Object System.Windows.Forms.Button
   $chooseGame.Text = 'Choose folder...'; $chooseGame.AutoSize = $true
@@ -364,6 +587,7 @@ function Show-LauncherWindow {
   $gameState.AutoSize = $true; $gameState.Font = $small; $gameState.MaximumSize = New-Object System.Drawing.Size(660, 0)
   $gameState.Margin = New-Object System.Windows.Forms.Padding(0, 4, 0, 0)
   $body.Controls.Add($gameState)
+  $roles[$gameState] = 'keep'
 
   # ---- preset: one dropdown, and what it means ----
   & $heading 'Preset'
@@ -371,9 +595,10 @@ function Show-LauncherWindow {
   $presetBox.DropDownStyle = 'DropDownList'; $presetBox.Width = 300
   foreach ($p in $presets) { [void]$presetBox.Items.Add($p.Name) }
   [void]$presetBox.Items.Add('Custom')
+  & $ownerDraw $presetBox
   $body.Controls.Add($presetBox)
   $presetNote = New-Object System.Windows.Forms.Label
-  $presetNote.AutoSize = $true; $presetNote.Font = $small; $presetNote.ForeColor = $grey
+  $presetNote.AutoSize = $true; $presetNote.Font = $small; $roles[$presetNote] = 'sub'
   $presetNote.MaximumSize = New-Object System.Drawing.Size(660, 0)
   $presetNote.Margin = New-Object System.Windows.Forms.Padding(0, 4, 0, 0)
   $body.Controls.Add($presetNote)
@@ -394,6 +619,7 @@ function Show-LauncherWindow {
     $box.Margin = New-Object System.Windows.Forms.Padding(0, 3, 20, 3)
     $box.Tag = @{ Labels = $labels; Values = $values }
     foreach ($t in $labels) { [void]$box.Items.Add($t) }
+    & $ownerDraw $box
     if ($tip) { $tips.SetToolTip($box, $tip); $tips.SetToolTip($l, $tip) }
     $grid.Controls.Add($l); $grid.Controls.Add($box)
     $picks[$key] = $box
@@ -415,6 +641,25 @@ function Show-LauncherWindow {
     $b.SelectedIndex = 0
   }
 
+  # ---- saves: export to a zip, import from one (put in place when the game next starts) ----
+  & $heading 'Saves'
+  $saveRow = New-Object System.Windows.Forms.FlowLayoutPanel
+  $saveRow.AutoSize = $true; $saveRow.WrapContents = $false; $saveRow.Margin = New-Object System.Windows.Forms.Padding(0)
+  $exportSave = New-Object System.Windows.Forms.Button
+  $exportSave.Text = 'Export save...'; $exportSave.AutoSize = $true
+  $exportSave.Margin = New-Object System.Windows.Forms.Padding(0, 0, 8, 0)
+  $importSave = New-Object System.Windows.Forms.Button
+  $importSave.Text = 'Import save...'; $importSave.AutoSize = $true
+  $tips.SetToolTip($exportSave, 'Your save (progress and the game''s own storage, not its settings) into one .zip file: the same file the F1 menu''s EXPORT SAVE makes.')
+  $tips.SetToolTip($importSave, "A save .zip (from the launcher, the F1 menu or another player). It is put in place when the game next starts;`nthe save it replaces is zipped into the game folder's Saves first, and your game settings are kept.")
+  $saveRow.Controls.Add($exportSave); $saveRow.Controls.Add($importSave)
+  $body.Controls.Add($saveRow)
+  $saveNote = New-Object System.Windows.Forms.Label
+  $saveNote.AutoSize = $true; $saveNote.Font = $small; $saveNote.MaximumSize = New-Object System.Drawing.Size(660, 0)
+  $saveNote.Margin = New-Object System.Windows.Forms.Padding(0, 4, 0, 0)
+  $roles[$saveNote] = 'sub'
+  $body.Controls.Add($saveNote)
+
   # ---- the bottom row: performance report toggle, Precompile, Play ----
   $bottom = New-Object System.Windows.Forms.TableLayoutPanel
   $bottom.ColumnCount = 4; $bottom.AutoSize = $true; $bottom.Dock = 'Fill'
@@ -430,9 +675,12 @@ function Show-LauncherWindow {
   $perf.Size = New-Object System.Drawing.Size($perfWidth, ([System.Windows.Forms.TextRenderer]::MeasureText('Xg', $font).Height + 18))
   $perf.Checked = $perfOn
   $tips.SetToolTip($perf, "After each run, a report of its frame rate is uploaded to the project's performance page.`nNo account needed; only numbers, hardware names and settings are sent. The first one is shown before it is sent.")
+  $roles[$perf] = 'keep'
   $showPerf = {
-    if ($perf.Checked) { $perf.Text = 'Performance report: ON'; $perf.BackColor = $green; $perf.ForeColor = [System.Drawing.Color]::White; $perf.FlatAppearance.BorderColor = $green }
-    else { $perf.Text = 'Performance report: OFF'; $perf.BackColor = [System.Drawing.Color]::FromArgb(235, 235, 235); $perf.ForeColor = $grey; $perf.FlatAppearance.BorderColor = [System.Drawing.Color]::Silver }
+    $pal = $state.Pal
+    $perf.FlatAppearance.CheckedBackColor = $pal.Accent
+    if ($perf.Checked) { $perf.Text = 'Performance report: ON'; $perf.BackColor = $pal.Accent; $perf.ForeColor = [System.Drawing.Color]::White; $perf.FlatAppearance.BorderColor = $pal.Accent }
+    else { $perf.Text = 'Performance report: OFF'; $perf.BackColor = $pal.Off; $perf.ForeColor = $pal.Sub; $perf.FlatAppearance.BorderColor = $pal.Border }
   }
   & $showPerf
   $perf.Add_CheckedChanged($showPerf)
@@ -446,10 +694,11 @@ function Show-LauncherWindow {
   $play.FlatAppearance.BorderColor = $green
   $play.Padding = New-Object System.Windows.Forms.Padding(24, 4, 24, 4)
   $play.Margin = New-Object System.Windows.Forms.Padding(8, 3, 0, 3)
+  $roles[$play] = 'keep'
   $bottom.Controls.Add($perf, 0, 0); $bottom.Controls.Add($warm, 2, 0); $bottom.Controls.Add($play, 3, 0)
   $body.Controls.Add($bottom)
   $measured = New-Object System.Windows.Forms.Label
-  $measured.AutoSize = $true; $measured.Font = $small; $measured.ForeColor = $grey
+  $measured.AutoSize = $true; $measured.Font = $small; $roles[$measured] = 'sub'
   $measured.Text = 'Measured on an RTX 5070 Laptop: Recommended about 18 fps rendered, 36 shown. F1 in the game: settings.'
   $measured.Margin = New-Object System.Windows.Forms.Padding(0, 10, 0, 0)
   $body.Controls.Add($measured)
@@ -457,23 +706,24 @@ function Show-LauncherWindow {
   $form.ActiveControl = $play
 
   # ---- behaviour ----
-  $state = @{ Busy = $false; Game = $script:gameDir; Action = 'close' }
   $showGame = {
+    $pal = $state.Pal
     $problems = @(Test-GameDir $state.Game)
     $gamePath.Text = if ($state.Game) { $state.Game } else { '(not chosen yet)' }
     $gamePath.SelectionStart = 0; $gamePath.SelectionLength = 0
     $tips.SetToolTip($gamePath, $gamePath.Text)
     if (-not $state.Game) {
-      $gameState.Text = 'Choose the folder of your own dump of the game (the one with game_scarlett_master.exe).'; $gameState.ForeColor = $bad
+      $gameState.Text = 'Choose the folder of your own dump of the game (the one with game_scarlett_master.exe).'; $gameState.ForeColor = $pal.Bad
     } elseif ($problems.Count -eq 0) {
-      $gameState.Text = "$([char]0x2713) The game and all $($gameFiles.Count) of its files and both folders are there."; $gameState.ForeColor = $ok
+      $gameState.Text = "$([char]0x2713) The game and all $($gameFiles.Count) of its files and both folders are there."; $gameState.ForeColor = $pal.Ok
     } else {
       $more = if ($problems.Count -gt 1) { " and $($problems.Count - 1) more" } else { '' }
-      $gameState.Text = "Not complete: $($problems[0])$more."; $gameState.ForeColor = $bad
+      $gameState.Text = "Not complete: $($problems[0])$more."; $gameState.ForeColor = $pal.Bad
     }
     $ready = [bool](& $isGame $state.Game)
     $play.Enabled = $ready; $warm.Enabled = $ready
-    $play.BackColor = if ($ready) { $green } else { [System.Drawing.Color]::Silver }
+    $play.BackColor = if ($ready) { $pal.Accent } else { $pal.Disabled }
+    $play.FlatAppearance.BorderColor = $play.BackColor
   }
   $chooseGame.Add_Click({
     $start = if ($state.Game) { Split-Path $state.Game -Parent } else { $null }
@@ -557,6 +807,80 @@ function Show-LauncherWindow {
     })
   }
 
+  # ---- the theme on every control but the band (which is dark in both) ----
+  $applyTheme = {
+    $pal = $state.Pal
+    $form.BackColor = $pal.Back
+    $band.BackColor = $pal.Band
+    $walk = {
+      param($parent)
+      foreach ($ctl in $parent.Controls) {
+        if ($ctl -eq $band) { continue }
+        $r = $roles[$ctl]
+        if ($r -eq 'keep') { continue }
+        $kind = $ctl.GetType().Name
+        if ($kind -eq 'TableLayoutPanel' -or $kind -eq 'FlowLayoutPanel') { $ctl.BackColor = $pal.Back; & $walk $ctl }
+        elseif ($kind -eq 'Label') { $ctl.ForeColor = $(if ($r -eq 'sub') { $pal.Sub } elseif ($r -eq 'warn') { $pal.Warn } else { $pal.Text }) }
+        elseif ($kind -eq 'ComboBox') { $ctl.FlatStyle = 'Flat'; $ctl.BackColor = $pal.Field; $ctl.ForeColor = $pal.Text; $ctl.Invalidate() }
+        elseif ($kind -eq 'TextBox') { $ctl.BorderStyle = 'FixedSingle'; $ctl.BackColor = $pal.Field; $ctl.ForeColor = $pal.Text }
+        elseif ($kind -eq 'Button') { $ctl.FlatStyle = 'Flat'; $ctl.BackColor = $pal.Button; $ctl.ForeColor = $pal.Text; $ctl.FlatAppearance.BorderColor = $pal.Border }
+      }
+    }
+    & $walk $page
+    & $showPerf
+    & $showGame
+    if ($form.IsHandleCreated) { Set-TitleBar $form $pal.Dark; $form.Invalidate($true) }
+  }
+  $themeBox.Add_SelectionChangeCommitted({
+    $state.Theme = [string]$themeBox.SelectedItem
+    $state.Pal = Get-Palette $state.Theme
+    if (-not $DryRun) { try { New-Item -ItemType Directory -Force $home2 | Out-Null; Set-Content -LiteralPath $themeFile -Value $state.Theme -Encoding ascii } catch {} }
+    & $applyTheme
+  })
+
+  # ---- saves ----
+  $showSaves = {
+    $t = Get-SaveTitleDir
+    $has = Test-Path -LiteralPath (Join-Any $t 'saves') -PathType Container
+    $pending = Test-Path -LiteralPath (Join-Any $t 'import-pending\saves') -PathType Container
+    $exportSave.Enabled = $has
+    $saveNote.Text = if ($pending) { 'A save import is waiting: the game puts it in place when it next starts (the save it replaces is zipped first).' }
+                     elseif ($has) { 'Export makes one .zip of your save, to keep or to share. Import takes such a .zip (from here, the F1 menu or another player).' }
+                     else { 'No save yet: play until the game has saved once. Import takes a save .zip (from the F1 menu or another player).' }
+  }
+  $saveFolder = { if ($state.Game) { Join-Any $state.Game 'Saves' } else { [Environment]::GetFolderPath('MyDocuments') } }
+  $exportSave.Add_Click({
+    $d = New-Object System.Windows.Forms.SaveFileDialog
+    $d.Title = 'Export your save'; $d.Filter = 'Save zip (*.zip)|*.zip'; $d.OverwritePrompt = $true
+    $d.FileName = "save $(Get-Date -Format 'yyyy-MM-dd HH-mm').zip"
+    $folder = & $saveFolder
+    if (-not (Test-Path -LiteralPath $folder)) { try { New-Item -ItemType Directory -Force $folder | Out-Null } catch { $folder = [Environment]::GetFolderPath('MyDocuments') } }
+    $d.InitialDirectory = $folder
+    if ($d.ShowDialog($form) -ne 'OK') { return }
+    try {
+      Export-Save $d.FileName
+      [void][System.Windows.Forms.MessageBox]::Show($form, "Your save is in:`n$($d.FileName)`n`nAnother player imports it with Import save... in this launcher, or puts it in their game folder's Saves and picks it with IMPORT SAVE in the F1 menu.", 'Export save', 'OK', 'Information')
+    } catch {
+      [void][System.Windows.Forms.MessageBox]::Show($form, "The save could not be exported: $($_.Exception.Message)", 'Export save', 'OK', 'Error')
+    }
+  })
+  $importSave.Add_Click({
+    $d = New-Object System.Windows.Forms.OpenFileDialog
+    $d.Title = 'Import a save'; $d.Filter = 'Save zip (*.zip)|*.zip'
+    $folder = & $saveFolder
+    if (Test-Path -LiteralPath $folder) { $d.InitialDirectory = $folder }
+    if ($d.ShowDialog($form) -ne 'OK') { return }
+    $a = [System.Windows.Forms.MessageBox]::Show($form, "Import $([IO.Path]::GetFileName($d.FileName))?`n`nIt replaces your save when the game next starts. Your save now is zipped into the game folder's Saves first, so it is not lost, and your game settings are kept.", 'Import save', 'YesNo', 'Question')
+    if ($a -ne 'Yes') { return }
+    try {
+      Import-Save $d.FileName
+      [void][System.Windows.Forms.MessageBox]::Show($form, 'Imported: the save is put in place when the game next starts.', 'Import save', 'OK', 'Information')
+    } catch {
+      [void][System.Windows.Forms.MessageBox]::Show($form, "The save could not be imported: $($_.Exception.Message)", 'Import save', 'OK', 'Error')
+    }
+    & $showSaves
+  })
+
   $finish = {
     param([string]$action)
     $state.Action = $action
@@ -575,9 +899,12 @@ function Show-LauncherWindow {
   if ($env:RT_LAUNCHER_TEST_PRESET) { $presetBox.SelectedItem = 'Custom'; $presetBox.SelectedItem = $name }
   & $showNote
   & $showGame
+  & $showSaves
+  & $applyTheme
 
   # (Testing: a picture of the window, and a button pressed for you.)
   $form.Add_Shown({
+    Set-TitleBar $form $state.Pal.Dark
     $form.Activate()
     if ($env:RT_LAUNCHER_TEST_SHOT) {
       $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
@@ -619,6 +946,16 @@ if ($DryRun) {
   Write-Output "DRYRUN game: $gameDir"
   Write-Output "DRYRUN perf: $perfOn"
   Write-Output ("DRYRUN $(if ($warm) { 'precompile, then ' })$($c.Name): " + (($playArgs | Select-Object -Skip 2) -join ' ') + " fast=$($c.Fast) window=$($c.Window) reflex=$($c.Reflex)")
+  if ($env:RT_LAUNCHER_TEST_RUNNING) {
+    # (Testing the Stop game window: a stand-in process with a child of its own.)
+    $standIn = Start-Process powershell -ArgumentList '-NoProfile', '-Command', 'Start-Process powershell -ArgumentList ''-NoProfile'',''-Command'',''Start-Sleep 60'' -WindowStyle Hidden; Start-Sleep 60' -WindowStyle Hidden -PassThru
+    Start-Sleep 2
+    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($standIn.Id)").Count
+    $t0 = Get-Date
+    Show-RunningWindow $standIn $c.Name
+    $left = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($standIn.Id)").Count
+    Write-Output ("DRYRUN running window: closed after {0:N0} s, stand-in ended={1}, its children before={2} after={3}" -f ((Get-Date) - $t0).TotalSeconds, $standIn.HasExited, $kids, $left)
+  }
   exit 0
 }
 New-Item -ItemType Directory -Force $home2 | Out-Null
@@ -707,15 +1044,18 @@ if ($warm) {
 Write-Host ''
 Write-Host "Starting ($($c.Name)). F1 settings, F3 stats. Logs: $home2\logs" -ForegroundColor Cyan
 Write-Host 'The first minutes of a new preset stutter while its shaders are made; they are kept for next time.'
-Push-Location -LiteralPath $root
 $ErrorActionPreference = 'Continue'
-# Straight to this window, not through a filter: `victory play` asks questions on a line of their own
+# In this console window, not through a filter: `victory play` asks questions on a line of their own
 # (download NVIDIA's DLSS files? AMD's FSR 3 files? Direct3D 12's update? MFG Unlocker?), and a filter
 # would hold them back until the line ends: the start looked frozen, waiting for an answer not shown.
+# Meanwhile a small window offers Stop game.
 $started = Get-Date
-& $exe @playArgs
-$code = $LASTEXITCODE
-Pop-Location
+$argLine = ($playArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+$proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $root -NoNewWindow -PassThru
+$null = $proc.Handle   # (so its exit code can be read once it ends)
+Show-RunningWindow $proc $c.Name
+$proc.WaitForExit()
+$code = $proc.ExitCode
 Write-Host "VIctory-NVIDIA-RT exited (code $code)." -ForegroundColor Cyan
 if ($perfOn) {
   $runLog = Get-ChildItem -LiteralPath (Join-Any $home2 'logs') -Filter '*play-*.log' -ErrorAction SilentlyContinue |
