@@ -4,7 +4,7 @@ Frame rates of VIctory-NVIDIA-RT on players' PCs, sent by **Perf Logger** (the R
 Rendered fps leave out the first minute of each run (shaders being made); *shown* adds frame generation.
 Build: the release the run was made with; ≈ marks a guess by date, for reports that do not name it.
 
-**8** runs from **4** PCs. Updated by itself when a report comes in.
+**9** runs from **5** PCs. Updated by itself when a report comes in.
 
 ## RTX 4070 Ti SUPER · AMD Ryzen 7 7800X3D 8-Core Processor · 47 GB RAM (desktop)
 
@@ -33,6 +33,12 @@ Build: the release the run was made with; ≈ marks a guess by date, for reports
 | Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
 |---|---|---|---|--:|--:|--:|--:|---|---|
 | 2026-12-01 | ≈[45aef8c](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-45aef8c) | Recommended | Series X, 1440p, no DLSS | **11.7** | 9.7 | 11.7 | 85.7 | Jason's House and around the Neighborhood | [details](runs/2026-12-01_0632_desktop-amd-radeon-rx-9060-xt_recommended_3bcec5.md) |
+
+## RTX 5070 · Intel Core i5-14600K · 32 GB RAM (desktop)
+
+| Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
+|---|---|---|---|--:|--:|--:|--:|---|---|
+| 2026-12-02 | [fa9e480](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-fa9e480) | Recommended | Series X, 1440p, DLSS Performance, 2x FG | **9.2** | 6.8 | 18.4 | 108.3 | city drive | [details](runs/2026-12-02_0740_desktop-rtx-5070_recommended_2b6f06.md) |
 
 ---
 
