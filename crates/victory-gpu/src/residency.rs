@@ -412,6 +412,36 @@ fn scaled_default_with(small_ram: bool, found: Option<u64>, small: u64, large: u
     found.unwrap_or(if small_ram { small } else { large })
 }
 
+/// `VICTORY_PRESSURE_RELATIVE` (on above 16 GB of RAM, `0` turns it off, `1` on): host memory pressure by the PC's own
+/// sizes ([`next_pressure_relative`]) instead of the fixed 3/4 GB to enter and
+/// 5/6 GB to leave, which a 32 GB PC is under for all of play and a 16 GB
+/// one would never leave; and under it the texture budget halves instead of
+/// a flat 64 MB ([`prefetch_limit`]). Read once.
+pub(crate) fn pressure_relative() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("VICTORY_PRESSURE_RELATIVE").ok().as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        // Unset: on above 16 GB of RAM, where foxhound measured it (a PC with 16 GB keeps the fixed rule).
+        _ => memory_status().is_some_and(|s| s.ullTotalPhys > 16 * GIB + GIB / 2),
+    })
+}
+
+/// [`pressure_relative`]'s rule. Commit first (what fails: uploads refused at
+/// the commit limit): entered at a headroom of max(3 GB, 8 % of the commit
+/// limit) or less, left at 1.5 times that. Physical memory second, by the
+/// PC's RAM (the page file takes the rest): entered at 6 % of it free or
+/// less, left at 10 %. Either enters; both must clear to leave.
+fn next_pressure_relative(was: bool, physical: u64, commit: u64, total_physical: u64, commit_limit: u64) -> bool {
+    let commit_line = (3 * GIB).max(commit_limit / 100 * 8);
+    let (physical_in, physical_out) = (total_physical / 100 * 6, total_physical / 10);
+    if was {
+        commit < commit_line / 2 * 3 || physical < physical_out
+    } else {
+        commit <= commit_line || physical <= physical_in
+    }
+}
+
 fn next_pressure(was: bool, physical: u64, commit: u64) -> bool {
     if was {
         physical < 5 * GIB || commit < 6 * GIB
@@ -643,7 +673,11 @@ pub(crate) fn refresh() {
     HEADROOM.store(headroom_of(physical, commit, room, shared_left), Ordering::Relaxed);
     // The pressure of free RAM and commit keeps its own memory of itself
     // ([`PLAIN`]), so the shared room cannot hold it on or off.
-    let plain = next_pressure(PLAIN.load(Ordering::Relaxed), physical, commit);
+    let plain = if pressure_relative() {
+        next_pressure_relative(PLAIN.load(Ordering::Relaxed), physical, commit, status.ullTotalPhys, status.ullTotalPageFile)
+    } else {
+        next_pressure(PLAIN.load(Ordering::Relaxed), physical, commit)
+    };
     PLAIN.store(plain, Ordering::Relaxed);
     let pressure = plain || room >= SharedRoom::Tight;
     let was = pressured();
@@ -734,8 +768,16 @@ pub(crate) fn critical_commit() -> bool {
 /// A soft per-frame admission limit. A single texture can cross it. The
 /// queue retains unserved slots so they can be retried on later frames.
 pub(crate) fn prefetch_limit(bytes: u64, pressure: bool, critical: bool, limited: bool, staging: u64) -> u64 {
+    prefetch_limit_with(pressure_relative(), bytes, pressure, critical, limited, staging)
+}
+
+/// [`prefetch_limit`] with [`pressure_relative`] a parameter, so a test can replay either.
+fn prefetch_limit_with(relative: bool, bytes: u64, pressure: bool, critical: bool, limited: bool, staging: u64) -> u64 {
     if critical {
         bytes.min(16 << 20)
+    } else if pressure && relative && !(limited && staging >= GIB) {
+        // (Graded: half the budget, not a cliff.)
+        bytes / 2
     } else if pressure || (limited && staging >= GIB) {
         bytes.min(64 << 20)
     } else {
@@ -802,6 +844,27 @@ mod tests {
             assert_eq!(has_upload_reserve(commit, false), lookahead);
             assert_eq!(has_growth_reserve(commit, false), growth);
         }
+    }
+
+    /// The relative rule: this PC's street (32 GB, 2.5 GB free, 26 GB of commit left of 64 GB) is
+    /// not pressured; a 16 GB PC is pressured when its commit or its physical memory runs short
+    /// by its own sizes, and leaves only when both clear.
+    #[test]
+    fn relative_pressure_goes_by_the_pcs_own_sizes() {
+        let r = next_pressure_relative;
+        // 32 GB RAM, 64 GB commit limit: commit line max(3, 5.1) = 5.1 GB; physical 1.9 / 3.2 GB.
+        assert!(!r(false, 2560 * MIB, 26 * GIB, 32 * GIB, 64 * GIB), "the w5b street is not pressure");
+        assert!(r(false, 1800 * MIB, 26 * GIB, 32 * GIB, 64 * GIB), "under 6 % of RAM free");
+        assert!(r(false, 8 * GIB, 5 * GIB, 32 * GIB, 64 * GIB), "commit at its line");
+        assert!(r(true, 3 * GIB, 26 * GIB, 32 * GIB, 64 * GIB), "physical not yet back to 10 %");
+        assert!(!r(true, 4 * GIB, 26 * GIB, 32 * GIB, 64 * GIB), "both clear");
+        assert!(r(true, 8 * GIB, 7 * GIB, 32 * GIB, 64 * GIB), "commit not yet 1.5 times its line");
+        // 16 GB RAM, 32 GB commit limit: commit line 3 GB; physical 0.96 / 1.6 GB.
+        assert!(!r(false, 1200 * MIB, 10 * GIB, 16 * GIB, 32 * GIB), "a 16 GB PC with 1.2 GB free and commit to spare");
+        assert!(r(false, 900 * MIB, 10 * GIB, 16 * GIB, 32 * GIB));
+        assert!(r(false, 4 * GIB, 3 * GIB, 16 * GIB, 32 * GIB));
+        // Graded cut (with the switch read as it is in this process: off unless set).
+        assert_eq!(prefetch_limit_with(true, 192 << 20, true, false, false, 0), 96 << 20);
     }
 
     #[test]
@@ -897,7 +960,8 @@ mod tests {
         assert_eq!(prefetch_limit(512 << 20, false, false, false, 2 * GIB), 512 << 20);
         assert_eq!(prefetch_limit(0, true, true, false, 0), 0);
         assert_eq!(prefetch_limit(8 << 20, true, true, false, 0), 8 << 20);
-        assert_eq!(prefetch_limit(512 << 20, true, false, false, 0), 64 << 20);
+        assert_eq!(prefetch_limit_with(false, 512 << 20, true, false, false, 0), 64 << 20);
+        assert_eq!(prefetch_limit_with(true, 512 << 20, true, false, false, 0), 256 << 20);
         assert_eq!(prefetch_limit(512 << 20, true, true, false, 0), 16 << 20);
         assert_eq!(prefetch_limit(192 << 20, false, false, false, 0), 192 << 20);
     }
