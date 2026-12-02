@@ -1,7 +1,7 @@
 # VIctory-HxG
 
-The **HxG Build** of [Kemerd's VIctory-NVIDIA-RT](https://github.com/Kemerd/VIctory-NVIDIA-RT): an Xbox Series
-emulator build for NVIDIA RTX cards, with a one-window launcher, keyboard and mouse like GTA V on PC, and
+The **HxG Build** of an Xbox Series
+emulator build for NVIDIA RTX cards, with a one-window launcher, keyboard and mouse like Bank Robbers 5 on PC, and
 performance reports. It also runs on AMD cards.
 
 No game files are included: you need your own dump of the title's Xbox Series build v1.0.2.1.
