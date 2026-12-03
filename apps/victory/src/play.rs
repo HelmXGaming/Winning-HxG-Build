@@ -147,6 +147,16 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_CARD_ALL", "1"),
     ("VICTORY_TABLE_SAME", "1"),
     ("VICTORY_TEXTURE_SOFT_MB", "3000"),
+    // More of Darner's play defaults that this tree has the code for (2026-12-03, after a RTX 3080
+    // run of 0dc0c81 that stayed at 12 fps with 53 ms a frame of CPU, 26 ms of it copies): big card
+    // copies compared only where written lately, the title's threads left to Windows' scheduler,
+    // and a submission prepared while the last is sent (SUBMIT_SPLIT; Darner measured its
+    // submit-thread preparing 43 -> 27 ms; it flickered distant trees there, so
+    // `--set VICTORY_SUBMIT_SPLIT=0` takes it away).
+    ("VICTORY_LAZY_COMPARE_MB", "64"),
+    ("VICTORY_LAZY_NARROW", "1"),
+    ("VICTORY_TITLE_AFFINITY", "free"),
+    ("VICTORY_SUBMIT_SPLIT", "1"),
 ];
 
 /// Settings a start keeps from its surroundings; every other
