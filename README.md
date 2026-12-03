@@ -1,6 +1,6 @@
 # Performance reports
 
-Frame rates of VIctory-NVIDIA-RT on players' PCs, sent by **Perf Logger** (the RT Launcher's Performance report toggle, or Perf Logger.cmd).
+Frame rates of Winning - HxG Build on players' PCs, sent by **Perf Logger** (the Winning Launcher's Performance report toggle, or Perf Logger.cmd).
 Rendered fps leave out the first minute of each run (shaders being made); *shown* adds frame generation.
 Build: the release the run was made with; ≈ marks a guess by date, for reports that do not name it.
 
