@@ -15,7 +15,7 @@ Live at https://victory-perf.helmxgaming.workers.dev (Perf Logger's `$DefaultRel
 1. **A GitHub key for this repository only.** GitHub > Settings > Developer settings > Personal access
    tokens > **Fine-grained tokens** > Generate new token:
    - Name: `victory-perf-relay`; Expiration: a year (renew it then);
-   - Repository access: **Only select repositories** > `HelmXGaming/VIctory-HxG`;
+   - Repository access: **Only select repositories** > `HelmXGaming/Winning-HxG-Build`;
    - Permissions > Repository permissions > **Contents: Read and write** (nothing else).
    - Generate, and copy the token (it is shown once). Keep it to yourself.
 2. **A Cloudflare account** (free plan): https://dash.cloudflare.com/sign-up.

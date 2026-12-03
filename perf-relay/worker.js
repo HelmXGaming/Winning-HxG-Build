@@ -11,7 +11,7 @@
 // characters, and settings with a path in them are left out. It keeps no address of the sender; a
 // sender is held to REPORTS_PER_HOUR reports an hour (counted per Cloudflare location).
 
-const REPO = 'HelmXGaming/VIctory-HxG';
+const REPO = 'HelmXGaming/Winning-HxG-Build';
 const BRANCH = 'perf-reports';
 const MAX_BYTES = 256 * 1024;
 const REPORTS_PER_HOUR = 12;

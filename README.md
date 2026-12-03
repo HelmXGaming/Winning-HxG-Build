@@ -6,7 +6,7 @@ performance reports. It also runs on AMD cards.
 
 No game files are included: you need your own dump of the title's Xbox Series build v1.0.2.1.
 
-**[Download the newest release](https://github.com/HelmXGaming/VIctory-HxG/releases)**
+**[Download the newest release](https://github.com/HelmXGaming/Winning-HxG-Build/releases)**
 
 ## Quick start
 
@@ -94,7 +94,7 @@ generation.
 
 The processor is the limit (the card is often only about half busy), so a lower resolution adds little; frame
 generation is what doubles what you see. More runs, from more PCs, are on the
-[performance reports page](https://github.com/HelmXGaming/VIctory-HxG/tree/perf-reports).
+[performance reports page](https://github.com/HelmXGaming/Winning-HxG-Build/tree/perf-reports).
 
 **Known issues:** some clothing glitches in the opening cutscene, and the first minutes of a new preset stutter while
 its shaders are made (Precompile, then play avoids most of it).
@@ -103,7 +103,7 @@ its shaders are made (Precompile, then play avoids most of it).
 
 With the launcher's **Performance report** toggle on, each run's report is offered when the game closes. It holds only
 numbers, hardware names and settings: no paths, names or accounts. Uploads go through the project's relay (no GitHub
-account needed) to the [`perf-reports`](https://github.com/HelmXGaming/VIctory-HxG/tree/perf-reports) branch, where
+account needed) to the [`perf-reports`](https://github.com/HelmXGaming/Winning-HxG-Build/tree/perf-reports) branch, where
 each report also names the build it was made with. `app\Perf Logger.cmd` makes a report from any earlier run's log.
 
 ## If something goes wrong
@@ -131,8 +131,8 @@ details) in [docs/README-trustno1.md](docs/README-trustno1.md).
 You need Rust (stable) and Visual Studio's C++ build tools.
 
 ```powershell
-git clone https://github.com/HelmXGaming/VIctory-HxG
-cd VIctory-HxG
+git clone https://github.com/HelmXGaming/Winning-HxG-Build
+cd Winning-HxG-Build
 cargo build --release -p victory
 ```
 

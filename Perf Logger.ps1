@@ -24,7 +24,7 @@ param(
   # The relay that stores reports for everyone (perf-relay\worker.js, a Cloudflare Worker): its
   # address, or VICTORY_PERF_RELAY, or $DefaultRelay below. Without one, the GitHub CLI is used.
   [string]$Relay = '',
-  [string]$Repo = 'HelmXGaming/VIctory-HxG',
+  [string]$Repo = 'HelmXGaming/Winning-HxG-Build',
   [string]$Branch = 'perf-reports',
   [int]$SkipSeconds = 60,
   # No questions and no pause at the end (tests); -NoPause: the question, no pause (the launcher's run).
