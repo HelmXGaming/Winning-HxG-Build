@@ -137,6 +137,16 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_SLOT_EVICT", "1"),
     ("VICTORY_ALLOCATOR_TRIM", "1"),
     ("VICTORY_BUDGET_PACK", "1"),
+    // Darner's play defaults that this build had left off (2026-12-03; a friend on an 8 GB RTX 5060
+    // saw far fewer stutters there): a full GPU wait left out when nothing was written since the
+    // last, every game buffer's copy two-sided, unchanged descriptor-table entries not gone through
+    // again at every draw (Darner measured 15.7 -> 17.4-18.4 fps for the first two), and idle texture
+    // copies let go past 3000 MB. (Spare drawing lists are let go after 30 s already: ALLOCATOR_TRIM.)
+    // Each is switched off with `--set VICTORY_<NAME>=0`.
+    ("VICTORY_QUIET_WAITS", "1"),
+    ("VICTORY_CARD_ALL", "1"),
+    ("VICTORY_TABLE_SAME", "1"),
+    ("VICTORY_TEXTURE_SOFT_MB", "3000"),
 ];
 
 /// Settings a start keeps from its surroundings; every other
