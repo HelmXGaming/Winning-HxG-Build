@@ -4,7 +4,7 @@ Frame rates of Winning - HxG Build on players' PCs, sent by **Perf Logger** (the
 Rendered fps leave out the first minute of each run (shaders being made); *shown* adds frame generation.
 Build: the release the run was made with; ≈ marks a guess by date, for reports that do not name it.
 
-**9** runs from **5** PCs. Updated by itself when a report comes in.
+**10** runs from **5** PCs. Updated by itself when a report comes in.
 
 ## RTX 4070 Ti SUPER · AMD Ryzen 7 7800X3D 8-Core Processor · 47 GB RAM (desktop)
 
@@ -25,6 +25,7 @@ Build: the release the run was made with; ≈ marks a guess by date, for reports
 
 | Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
 |---|---|---|---|--:|--:|--:|--:|---|---|
+| 2026-12-03 | [0dc0c81](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-0dc0c81) | Max FPS | Series S, DLSS Performance, 2x FG | **12.3** | 8.5 | 24.6 | 81.6 | Shop Road in the end bike and me fell in the water | [details](runs/2026-12-03_2007_desktop-rtx-3080_max-fps_acd287.md) |
 | 2026-12-01 | [fa9e480](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-fa9e480) | Custom | Series X, 21:9, DLSS Performance, 2x FG | **12.2** | 10.7 | 24.4 | 81.9 | Heist | [details](runs/2026-12-01_1359_desktop-rtx-3080_custom_24d037.md) |
 | 2026-12-01 | [fa9e480](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-fa9e480) | Custom | Series X, 21:9, DLSS Performance, 2x FG | **1.5** | 0.3 | 3 | 685.6 | City | [details](runs/2026-12-01_1332_desktop-rtx-3080_custom_4b42dd.md) |
 
