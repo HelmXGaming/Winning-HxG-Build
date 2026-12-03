@@ -37,7 +37,7 @@ xychart-beta
 
 | | |
 |---|---|
-| Build | probably [nvidia-rt-45aef8c](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-45aef8c) (the newest release before the run; this report does not say) |
+| Build | probably [nvidia-rt-45aef8c](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-45aef8c) (the newest release before the run; this report does not say) |
 | Preset | Custom |
 | Picture | Series X, 1080p to 1440p, DLSS Performance, 2x FG |
 | Frame cap | 60 |

@@ -37,7 +37,7 @@ xychart-beta
 
 | | |
 |---|---|
-| Build | probably [nvidia-rt-71750a0](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-71750a0) (the newest release before the run; this report does not say) |
+| Build | probably [nvidia-rt-71750a0](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-71750a0) (the newest release before the run; this report does not say) |
 | Preset | Recommended |
 | Picture | Series X, 1440p, DLSS Performance, 2x FG |
 | Frame cap | none |

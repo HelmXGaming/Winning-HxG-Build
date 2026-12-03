@@ -10,10 +10,10 @@ Build: the release the run was made with; ≈ marks a guess by date, for reports
 
 | Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
 |---|---|---|---|--:|--:|--:|--:|---|---|
-| 2026-12-01 | ≈[45aef8c](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-45aef8c) | Custom | Series X, 1080p to 1440p, DLSS Performance, 2x FG | **19.5** | 7.1 | 39 | 52 | Random city chaos | [details](runs/2026-12-01_0605_desktop-rtx-4070-ti-super_custom_94a80b.md) |
-| 2026-12-01 | ≈[71750a0](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-71750a0) | Recommended | Series X, 1440p, DLSS Performance, 2x FG | **12.9** | 8.8 | 25.8 | 77.6 | Jason's Neighborhood plus light combat | [details](runs/2026-12-01_0411_desktop-rtx-4070-ti-super_recommended_0a9876.md) |
-| 2026-12-01 | ≈[71750a0](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-71750a0) | Recommended | Series X, 1440p, DLSS Performance, 2x FG | **21.6** | 17.1 | 43.2 | 46.3 | Prison intro sequence | [details](runs/2026-12-01_0359_desktop-rtx-4070-ti-super_recommended_7ef01a.md) |
-| 2026-12-01 | ≈[71750a0](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-71750a0) | Custom | Series S, DLSS Ultraperformance, 2x FG | **23.6** | 18.4 | 47.2 | 42.4 | Prison intro sequence | [details](runs/2026-12-01_0350_desktop-rtx-4070-ti-super_custom_0fcaa6.md) |
+| 2026-12-01 | ≈[45aef8c](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-45aef8c) | Custom | Series X, 1080p to 1440p, DLSS Performance, 2x FG | **19.5** | 7.1 | 39 | 52 | Random city chaos | [details](runs/2026-12-01_0605_desktop-rtx-4070-ti-super_custom_94a80b.md) |
+| 2026-12-01 | ≈[71750a0](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-71750a0) | Recommended | Series X, 1440p, DLSS Performance, 2x FG | **12.9** | 8.8 | 25.8 | 77.6 | Jason's Neighborhood plus light combat | [details](runs/2026-12-01_0411_desktop-rtx-4070-ti-super_recommended_0a9876.md) |
+| 2026-12-01 | ≈[71750a0](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-71750a0) | Recommended | Series X, 1440p, DLSS Performance, 2x FG | **21.6** | 17.1 | 43.2 | 46.3 | Prison intro sequence | [details](runs/2026-12-01_0359_desktop-rtx-4070-ti-super_recommended_7ef01a.md) |
+| 2026-12-01 | ≈[71750a0](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-71750a0) | Custom | Series S, DLSS Ultraperformance, 2x FG | **23.6** | 18.4 | 47.2 | 42.4 | Prison intro sequence | [details](runs/2026-12-01_0350_desktop-rtx-4070-ti-super_custom_0fcaa6.md) |
 
 ## RTX 5070 Laptop GPU · AMD Ryzen 7 7840HS · 62 GB RAM (laptop)
 
@@ -25,20 +25,20 @@ Build: the release the run was made with; ≈ marks a guess by date, for reports
 
 | Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
 |---|---|---|---|--:|--:|--:|--:|---|---|
-| 2026-12-01 | [fa9e480](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-fa9e480) | Custom | Series X, 21:9, DLSS Performance, 2x FG | **12.2** | 10.7 | 24.4 | 81.9 | Heist | [details](runs/2026-12-01_1359_desktop-rtx-3080_custom_24d037.md) |
-| 2026-12-01 | [fa9e480](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-fa9e480) | Custom | Series X, 21:9, DLSS Performance, 2x FG | **1.5** | 0.3 | 3 | 685.6 | City | [details](runs/2026-12-01_1332_desktop-rtx-3080_custom_4b42dd.md) |
+| 2026-12-01 | [fa9e480](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-fa9e480) | Custom | Series X, 21:9, DLSS Performance, 2x FG | **12.2** | 10.7 | 24.4 | 81.9 | Heist | [details](runs/2026-12-01_1359_desktop-rtx-3080_custom_24d037.md) |
+| 2026-12-01 | [fa9e480](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-fa9e480) | Custom | Series X, 21:9, DLSS Performance, 2x FG | **1.5** | 0.3 | 3 | 685.6 | City | [details](runs/2026-12-01_1332_desktop-rtx-3080_custom_4b42dd.md) |
 
 ## AMD Radeon RX 9060 XT · AMD Ryzen 7 5800X 8-Core Processor · 32 GB RAM (desktop)
 
 | Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
 |---|---|---|---|--:|--:|--:|--:|---|---|
-| 2026-12-01 | ≈[45aef8c](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-45aef8c) | Recommended | Series X, 1440p, no DLSS | **11.7** | 9.7 | 11.7 | 85.7 | Jason's House and around the Neighborhood | [details](runs/2026-12-01_0632_desktop-amd-radeon-rx-9060-xt_recommended_3bcec5.md) |
+| 2026-12-01 | ≈[45aef8c](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-45aef8c) | Recommended | Series X, 1440p, no DLSS | **11.7** | 9.7 | 11.7 | 85.7 | Jason's House and around the Neighborhood | [details](runs/2026-12-01_0632_desktop-amd-radeon-rx-9060-xt_recommended_3bcec5.md) |
 
 ## RTX 5070 · Intel Core i5-14600K · 32 GB RAM (desktop)
 
 | Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
 |---|---|---|---|--:|--:|--:|--:|---|---|
-| 2026-12-02 | [fa9e480](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-fa9e480) | Recommended | Series X, 1440p, DLSS Performance, 2x FG | **9.2** | 6.8 | 18.4 | 108.3 | city drive | [details](runs/2026-12-02_0740_desktop-rtx-5070_recommended_2b6f06.md) |
+| 2026-12-02 | [fa9e480](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-fa9e480) | Recommended | Series X, 1440p, DLSS Performance, 2x FG | **9.2** | 6.8 | 18.4 | 108.3 | city drive | [details](runs/2026-12-02_0740_desktop-rtx-5070_recommended_2b6f06.md) |
 
 ---
 

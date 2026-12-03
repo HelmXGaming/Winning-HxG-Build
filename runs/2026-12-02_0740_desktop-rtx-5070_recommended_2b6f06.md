@@ -37,7 +37,7 @@ xychart-beta
 
 | | |
 |---|---|
-| Build | [nvidia-rt-fa9e480](https://github.com/HelmXGaming/VIctory-HxG/releases/tag/nvidia-rt-fa9e480) |
+| Build | [nvidia-rt-fa9e480](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-fa9e480) |
 | Preset | Recommended |
 | Picture | Series X, 1440p, DLSS Performance, 2x FG |
 | Frame cap | none |

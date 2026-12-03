@@ -16,7 +16,7 @@ RUNS = ROOT / "runs"
 # The repository's releases ([{tagName, createdAt}]), fetched by the workflow before this runs;
 # without it, builds that a report does not name are left unknown.
 RELEASES = ROOT / "releases.json"
-REPO_URL = "https://github.com/HelmXGaming/VIctory-HxG"
+REPO_URL = "https://github.com/HelmXGaming/Winning-HxG-Build"
 
 
 def load_releases():
