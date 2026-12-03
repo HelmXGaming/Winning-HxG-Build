@@ -1,0 +1,443 @@
+{
+  "schema": 1,
+  "when": "2026-12-03T20:07:34Z",
+  "note": "Shop Road in the end bike and me fell in the water",
+  "machine": {
+    "kind": "desktop",
+    "gpu": "NVIDIA GeForce RTX 3080",
+    "vram_gb": 10,
+    "driver": "621.01",
+    "cpu": "AMD Ryzen 7 5700X3D 8-Core Processor",
+    "cores": 8,
+    "threads": 16,
+    "ram_gb": 32
+  },
+  "windows_build": "26300",
+  "run": {
+    "preset": "Max FPS",
+    "console": "series-s",
+    "resolution": "1440",
+    "dlss": "performance",
+    "frame_generation": 2,
+    "fps_cap": "1000",
+    "switches": {
+      "VICTORY_ALLOCATOR_TRIM": "1",
+      "VICTORY_AMBIENT": "0.8",
+      "VICTORY_AMBIENT_AIR": "1.5",
+      "VICTORY_AMBIENT_SPECULAR": "1",
+      "VICTORY_BUDGET_PACK": "1",
+      "VICTORY_CARD_ALL": "1",
+      "VICTORY_CARD_AWAKE": "1",
+      "VICTORY_CARD_BUFFERS_MIN_KB": "64",
+      "VICTORY_CARD_REHASH_RUNS": "1",
+      "VICTORY_CARD_STEPS": "2",
+      "VICTORY_CONTROLS": "auto",
+      "VICTORY_DECLARE_ACROSS_LISTS": "1",
+      "VICTORY_DISCORD": "1",
+      "VICTORY_DISCORD_STATE": "Max FPS preset, 2x frame gen Winning - HxG Build",
+      "VICTORY_DLSS": "1",
+      "VICTORY_DLSS_MODE": "performance",
+      "VICTORY_DLSS_RR": "0",
+      "VICTORY_EARLY_DEPTH": "1",
+      "VICTORY_FILES_BUFFERED": "1",
+      "VICTORY_FRAMEGEN": "1",
+      "VICTORY_FRAMEGEN_ROOM_RESERVE": "1",
+      "VICTORY_FRAMEGEN_X": "2",
+      "VICTORY_FRAME_INTERVAL_US": "1000",
+      "VICTORY_FULLSCREEN": "1",
+      "VICTORY_HEAP_SYNC_AT_SUBMIT": "1",
+      "VICTORY_HEAP_SYNC_FIRST": "1",
+      "VICTORY_HELPER_PRIORITY": "1",
+      "VICTORY_INDIRECT_BATCH": "2",
+      "VICTORY_INDIRECT_WINDOW": "1",
+      "VICTORY_JOIN_COPIES": "1",
+      "VICTORY_JOIN_PARTS": "8",
+      "VICTORY_LEAVE_OUT": "02384a60fda6f2d0,731a39171b568298",
+      "VICTORY_LEVELS_ON_DEMAND": "0",
+      "VICTORY_MAP_THREADS": "1",
+      "VICTORY_MEMORY_ARENAS_AHEAD": "1",
+      "VICTORY_MEMORY_ASK_RUNS": "1",
+      "VICTORY_MEMORY_BUFFER_FAULTS": "1",
+      "VICTORY_MEMORY_DIRTY": "1",
+      "VICTORY_MEMORY_FAULT_PAGES": "40000",
+      "VICTORY_MEMORY_FRESH": "1",
+      "VICTORY_MEMORY_LAND_SENT": "1",
+      "VICTORY_MEMORY_LEAN": "1",
+      "VICTORY_MEMORY_QUIET": "1",
+      "VICTORY_MENU_CONSOLE": "series-s",
+      "VICTORY_MENU_DLSS": "performance",
+      "VICTORY_MENU_FG_TYPE": "dlss",
+      "VICTORY_MENU_FPS": "1000",
+      "VICTORY_MENU_FRAMEGEN": "2",
+      "VICTORY_MENU_RES": "1440",
+      "VICTORY_MENU_S_RES": "540",
+      "VICTORY_MFG_UNLOCKER": "1",
+      "VICTORY_MNK": "0",
+      "VICTORY_PANEL": "0",
+      "VICTORY_PASSES_HOT": "1",
+      "VICTORY_PIPELINE_BOOK": "1",
+      "VICTORY_PIPELINE_PIECES": "1",
+      "VICTORY_PIPELINE_PIECES_ONLY": "graphics",
+      "VICTORY_PIPELINE_PIECES_REFUSE_UNTRANSLATED": "1",
+      "VICTORY_PIPELINE_SAMPLER_TABLE": "1",
+      "VICTORY_PIPELINE_SLOW_WORKERS": "8",
+      "VICTORY_PIPELINE_WAIT_BACKLOG": "64",
+      "VICTORY_PIPELINE_WAIT_ONCE": "1",
+      "VICTORY_POOL_SMALL": "0",
+      "VICTORY_PRELUDE_UPLOADS": "1",
+      "VICTORY_QUEUE_HOST_TEXTURES": "0",
+      "VICTORY_QUIET_WAITS": "1",
+      "VICTORY_REFLEX": "boost",
+      "VICTORY_REFRESH_PROBE_TEXTURES": "1",
+      "VICTORY_REFRESH_PROBE_US": "300",
+      "VICTORY_REFRESH_SET": "1",
+      "VICTORY_RELAY": "2",
+      "VICTORY_RELAY_COPY": "1",
+      "VICTORY_RIPE_BLOCKS": "0",
+      "VICTORY_SEND_COPIED_FIND": "1",
+      "VICTORY_SEND_THREAD": "1",
+      "VICTORY_SHOW_AFTER": "1",
+      "VICTORY_SHOW_NEW_LATER": "1",
+      "VICTORY_SLOT_EVICT": "1",
+      "VICTORY_SOFT_VIEWS": "copies",
+      "VICTORY_SPANS_QUICK": "1",
+      "VICTORY_STAGING_NO_ZERO": "1",
+      "VICTORY_SYNC_FINE": "1",
+      "VICTORY_SYNC_IN_PLACE": "1",
+      "VICTORY_TABLED_REREAD": "1",
+      "VICTORY_TABLE_SAME": "1",
+      "VICTORY_TEXSPK_PASS_MS": "8",
+      "VICTORY_TEXTURE_CATCHUP": "0",
+      "VICTORY_TEXTURE_LOOK_ONCE": "1",
+      "VICTORY_TEXTURE_NO_WAIT": "1",
+      "VICTORY_TEXTURE_POOL": "1",
+      "VICTORY_TEXTURE_READ_AHEAD": "1",
+      "VICTORY_TEXTURE_ROOM_PERCENT": "80",
+      "VICTORY_TEXTURE_SOFT_MB": "3000",
+      "VICTORY_TEXTURE_STAGE_MS": "16",
+      "VICTORY_THIN": "1",
+      "VICTORY_TITLE_WRITE_RANGE": "1",
+      "VICTORY_UI_LETTERBOX": "16x9",
+      "VICTORY_UNDER_PARTS": "1",
+      "VICTORY_UPLOAD_AHEAD": "1",
+      "VICTORY_WC_NO_BACK": "1",
+      "VICTORY_WC_NO_BACK_MIN_KB": "1024",
+      "VICTORY_WIDE_BACK": "1",
+      "VICTORY_BUILD": "nvidia-rt-0dc0c81"
+    }
+  },
+  "measured": {
+    "seconds": 267,
+    "lines": 49,
+    "first_seconds_left_out": 60,
+    "fps_median": 12.3,
+    "fps_slowest_tenth": 8.5,
+    "fps_fastest_tenth": 15.3,
+    "shown_fps_median": 24.6,
+    "ms_per_frame_median": 81.6,
+    "preparing_ms_median": 53.6,
+    "copies_ms_median": 26.5,
+    "textures_ms_median": 0.8,
+    "gpu_ms_median": 0.9,
+    "draws_median": 7523,
+    "dropped_draws_mean": 503.1,
+    "pipelines_being_made_at_end": 0
+  },
+  "samples": [
+    [
+      0,
+      14.1,
+      71.1,
+      50.8
+    ],
+    [
+      5,
+      16.7,
+      59.9,
+      48.1
+    ],
+    [
+      11,
+      12.5,
+      79.9,
+      54.9
+    ],
+    [
+      16,
+      13.5,
+      74.2,
+      49.7
+    ],
+    [
+      21,
+      13.9,
+      72,
+      50.4
+    ],
+    [
+      26,
+      16.8,
+      59.4,
+      42.4
+    ],
+    [
+      31,
+      11.6,
+      86.4,
+      62
+    ],
+    [
+      37,
+      10.7,
+      93.5,
+      55.5
+    ],
+    [
+      42,
+      7.6,
+      130.8,
+      53.6
+    ],
+    [
+      47,
+      8.5,
+      117.2,
+      52.2
+    ],
+    [
+      52,
+      12.2,
+      82.1,
+      55.9
+    ],
+    [
+      58,
+      8.5,
+      118,
+      49.9
+    ],
+    [
+      63,
+      14.9,
+      67.3,
+      50
+    ],
+    [
+      68,
+      56.8,
+      17.6,
+      10.3
+    ],
+    [
+      73,
+      6.6,
+      151.9,
+      59.5
+    ],
+    [
+      79,
+      13.6,
+      73.7,
+      58.7
+    ],
+    [
+      84,
+      11,
+      90.6,
+      64.2
+    ],
+    [
+      89,
+      12.2,
+      82,
+      55.7
+    ],
+    [
+      94,
+      12.5,
+      79.9,
+      52.3
+    ],
+    [
+      100,
+      12.2,
+      81.8,
+      55.7
+    ],
+    [
+      105,
+      11.7,
+      85.6,
+      53.8
+    ],
+    [
+      110,
+      11.5,
+      86.7,
+      58.3
+    ],
+    [
+      116,
+      12.3,
+      81.6,
+      54.2
+    ],
+    [
+      121,
+      12,
+      83.7,
+      52.7
+    ],
+    [
+      127,
+      11.1,
+      90.3,
+      56.5
+    ],
+    [
+      132,
+      6,
+      166.7,
+      53.8
+    ],
+    [
+      137,
+      12.9,
+      77.4,
+      48.2
+    ],
+    [
+      143,
+      12.6,
+      79.2,
+      54.1
+    ],
+    [
+      148,
+      12.6,
+      79.1,
+      50.3
+    ],
+    [
+      153,
+      14.3,
+      70,
+      44.6
+    ],
+    [
+      158,
+      13,
+      76.7,
+      49.8
+    ],
+    [
+      164,
+      12,
+      83.6,
+      55.4
+    ],
+    [
+      169,
+      11,
+      91,
+      59.3
+    ],
+    [
+      175,
+      7,
+      142.1,
+      57.7
+    ],
+    [
+      180,
+      12.6,
+      79.6,
+      51.3
+    ],
+    [
+      186,
+      11.3,
+      88.7,
+      63
+    ],
+    [
+      191,
+      12.8,
+      78.2,
+      61.6
+    ],
+    [
+      196,
+      11.6,
+      86.5,
+      55.9
+    ],
+    [
+      201,
+      10.5,
+      95,
+      68
+    ],
+    [
+      207,
+      11.8,
+      84.4,
+      60.2
+    ],
+    [
+      212,
+      10.8,
+      93,
+      47.6
+    ],
+    [
+      229,
+      0.2,
+      4795.8,
+      45.2
+    ],
+    [
+      234,
+      15.4,
+      64.8,
+      42.8
+    ],
+    [
+      240,
+      15.7,
+      63.7,
+      44.4
+    ],
+    [
+      245,
+      14.6,
+      68.7,
+      45.3
+    ],
+    [
+      250,
+      15.3,
+      65.4,
+      44.5
+    ],
+    [
+      256,
+      13.5,
+      74.3,
+      43.3
+    ],
+    [
+      262,
+      12.3,
+      81.3,
+      55.5
+    ],
+    [
+      267,
+      13.4,
+      74.7,
+      52.4
+    ]
+  ],
+  "received": "2026-12-03T20:13:30Z"
+}
