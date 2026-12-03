@@ -1,5 +1,5 @@
-// RT Launcher.exe: starts "RT Launcher.ps1" (in the "app" folder beside it, as a release has it, or
-// beside it) in this console window, the same as "RT Launcher.cmd" does, for players who would rather
+// Winning Launcher.exe: starts "Winning Launcher.ps1" (in the "app" folder beside it, as a release has it, or
+// beside it) in this console window, the same as "Winning Launcher.cmd" does, for players who would rather
 // double-click a program than a batch file.
 // Everything the launcher does is in the .ps1, which stays readable; this only starts it.
 // Built by build.ps1 in this folder (the C# compiler that comes with Windows; no downloads).
@@ -9,9 +9,9 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 
-[assembly: AssemblyTitle("VIctory-NVIDIA-RT launcher (HxG Build)")]
-[assembly: AssemblyDescription("Starts RT Launcher.ps1: graphics presets, game folder, saves and Play for VIctory-NVIDIA-RT")]
-[assembly: AssemblyProduct("VIctory-NVIDIA-RT (HxG Build)")]
+[assembly: AssemblyTitle("Winning - HxG Build launcher")]
+[assembly: AssemblyDescription("Starts Winning Launcher.ps1: graphics presets, game folder, saves and Play for Winning - HxG Build")]
+[assembly: AssemblyProduct("Winning - HxG Build")]
 [assembly: AssemblyCompany("HxG")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
 [assembly: AssemblyVersion("1.0.0.0")]
@@ -20,11 +20,11 @@ using System.Text;
 static class RtLauncher {
     static int Main(string[] args) {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
-        string script = Path.Combine(dir, "app", "RT Launcher.ps1");
-        if (!File.Exists(script)) { script = Path.Combine(dir, "RT Launcher.ps1"); }
+        string script = Path.Combine(dir, "app", "Winning Launcher.ps1");
+        if (!File.Exists(script)) { script = Path.Combine(dir, "Winning Launcher.ps1"); }
         if (!File.Exists(script)) {
-            Console.WriteLine("RT Launcher.ps1 is not in the app folder beside this program.");
-            Console.WriteLine("Unzip the whole release into one folder (RT Launcher.exe and its app folder) and start it there.");
+            Console.WriteLine("Winning Launcher.ps1 is not in the app folder beside this program.");
+            Console.WriteLine("Unzip the whole release into one folder (Winning Launcher.exe and its app folder) and start it there.");
             Wait();
             return 2;
         }
@@ -43,7 +43,7 @@ static class RtLauncher {
             using (Process p = Process.Start(start)) {
                 p.WaitForExit();
                 int code = p.ExitCode;
-                // 1 or 2: an error the launcher could not show itself (3: shown already), as RT Launcher.cmd does.
+                // 1 or 2: an error the launcher could not show itself (3: shown already), as Winning Launcher.cmd does.
                 if (code == 1 || code == 2) { Wait(); }
                 return code;
             }

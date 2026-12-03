@@ -1,9 +1,9 @@
-# Builds "RT Launcher.exe" from RtLauncher.cs with the C# compiler of the .NET Framework that comes with
+# Builds "Winning Launcher.exe" from RtLauncher.cs with the C# compiler of the .NET Framework that comes with
 # Windows (no downloads). Its icon: -Logo <image> (a logo on a white background, as PNG, JPG or BMP; the
 # white around it is taken away and it is centred on a square), else a green V drawn here (the repository
 # holds no binary files, so a logo is given from outside it).
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\rt-launcher\build.ps1 [-Out <folder>] [-Logo <image>]
-# The exe goes into -Out (default: the repository's root, beside "RT Launcher.ps1").
+# The exe goes into -Out (default: the repository's root, beside "Winning Launcher.ps1").
 param([string]$Out = '', [string]$Logo = '')
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -132,7 +132,7 @@ try {
 } finally { $w.Dispose() }
 
 # ---- the exe ----
-$exePath = Join-Path $Out 'RT Launcher.exe'
+$exePath = Join-Path $Out 'Winning Launcher.exe'
 & $csc /nologo /target:exe /platform:x64 /optimize+ "/win32icon:$ico" "/out:$exePath" (Join-Path $here 'RtLauncher.cs')
 $code = $LASTEXITCODE
 Remove-Item -LiteralPath $ico -ErrorAction SilentlyContinue

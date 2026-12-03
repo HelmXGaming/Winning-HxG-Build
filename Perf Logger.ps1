@@ -1,4 +1,4 @@
-# Perf Logger: a performance report of a VIctory-NVIDIA-RT run, uploaded to the repository's
+# Perf Logger: a performance report of a Winning - HxG Build run, uploaded to the repository's
 # `perf-reports` branch (reports\<date>_<machine>_<preset>.json) through the GitHub CLI.
 #
 # It reads the game's own log (a frame-rate line every 5 seconds), leaves out the first minute
@@ -314,7 +314,7 @@ if (-not $NoUpload) {
     Write-Host ''
     Write-Host 'This is what would be uploaded (only this time it is shown first):' -ForegroundColor Cyan
     Write-Host $json
-    $where = if ($Relay) { "the VIctory-NVIDIA-RT performance reports ($Relay)" } else { "$Repo, branch $Branch" }
+    $where = if ($Relay) { "the Winning - HxG Build performance reports ($Relay)" } else { "$Repo, branch $Branch" }
     $go = (Read-Host "Upload it to $where? From now on reports upload without asking [y/N]") -match '^[yY]'
     if ($go) { Set-Content -LiteralPath $ok -Value 'yes' }
   }

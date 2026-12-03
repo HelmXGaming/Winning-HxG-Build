@@ -1,6 +1,6 @@
-# VIctory-HxG
+# Winning - HxG Build
 
-The **HxG Build** of an Xbox Series
+**Winning - HxG Build** is an Xbox Series
 emulator build for NVIDIA RTX cards, with a one-window launcher, keyboard and mouse like Bank Robbers 5 on PC, and
 performance reports. It also runs on AMD cards.
 
@@ -11,7 +11,7 @@ No game files are included: you need your own dump of the title's Xbox Series bu
 ## Quick start
 
 1. Download the newest release's zip (not the `source` one) and unzip it anywhere.
-2. Double-click **`RT Launcher.exe`**.
+2. Double-click **`Winning Launcher.exe`**.
 3. **Game folder:** pick the folder with your dump (a folder one or two levels above it is fine too).
 4. **Preset:** Recommended suits most RTX cards; the launcher fits the list to your card.
 5. Press **Play**. For less stutter, press **Precompile, then play** once after each new release.
@@ -23,7 +23,7 @@ Everything the launcher and the game keep (settings, saves, logs, shader caches)
 
 | | |
 |---|---|
-| `RT Launcher.exe` | The launcher. |
+| `Winning Launcher.exe` | The launcher. |
 | `README.txt` | What is new in this release. |
 | `app\` | The game (`victory.exe`), the launcher's script, and the Perf Logger. |
 | `LICENSE.txt` | GPL-3.0. |
@@ -115,7 +115,7 @@ each report also names the build it was made with. `app\Perf Logger.cmd` makes a
 
 ## What this build adds to Kemerd's
 
-- The RT Launcher (window, presets, save import and export, Stop game, themes) and its exe, `tools/rt-launcher`.
+- The Winning Launcher (window, presets, save import and export, Stop game, themes) and its exe, `tools/rt-launcher`.
 - Keyboard and mouse like GTA V on PC, and the Controls setting.
 - Perf Logger and the report relay (`perf-relay/`), with the report pages on `perf-reports`.
 - The menu redesign and shader fixes from trustno1-coder's VIctory-NVIDIA, and fixes from foxhound.

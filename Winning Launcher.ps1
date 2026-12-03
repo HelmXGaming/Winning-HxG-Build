@@ -1,5 +1,5 @@
-# VIctory-NVIDIA-RT launcher with graphics presets, fitted to the PC's graphics card.
-# Start it with "RT Launcher.cmd" (double-click): a window to pick the preset, the game folder and the
+# Winning - HxG Build launcher with graphics presets, fitted to the PC's graphics card.
+# Start it with "Winning Launcher.cmd" (double-click): a window to pick the preset, the game folder and the
 # performance report, then Play (or Precompile, then play). The game itself runs in the console window.
 #
 # - Runs the exe built from Kemerd's VIctory-NVIDIA-RT source (target\release\victory.exe), through its own
@@ -35,7 +35,7 @@ trap {
   Write-Host "The launcher stopped: $($_.Exception.Message)" -ForegroundColor Red
   Write-Host "  at line $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())" -ForegroundColor DarkGray
   Read-Host 'Enter to close' | Out-Null
-  exit 3   # shown already: RT Launcher.cmd does not wait again
+  exit 3   # shown already: Winning Launcher.cmd does not wait again
 }
 $root = $PSScriptRoot
 # Joins two parts of a path as text. (Join-Path fails when the path names a drive this PC does not have,
@@ -269,9 +269,9 @@ namespace RtLauncher {
 # ---- the window ----
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 # The build's label, shown in the windows' titles, beside the name and in Discord's status.
-$brand = 'HxG Build'
-# The windows' icon: RT Launcher.exe's (in the folder above this one in a release, or beside it), else victory.exe's.
-$appIconFrom = @((Join-Any (Split-Path $root -Parent) 'RT Launcher.exe'), (Join-Any $root 'RT Launcher.exe'), $exe) |
+$brand = 'Winning - HxG Build'
+# The windows' icon: Winning Launcher.exe's (in the folder above this one in a release, or beside it), else victory.exe's.
+$appIconFrom = @((Join-Any (Split-Path $root -Parent) 'Winning Launcher.exe'), (Join-Any $root 'Winning Launcher.exe'), $exe) |
   Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 try { [void][RtLauncher.Console]::SetProcessDPIAware() } catch {}
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -576,7 +576,7 @@ function Show-LauncherWindow {
   $small = New-Object System.Drawing.Font('Segoe UI', 9)
 
   $form = New-Object System.Windows.Forms.Form
-  $form.Text = "VIctory-NVIDIA-RT - $brand"
+  $form.Text = "$brand"
   $form.Font = $font
   $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
   $form.StartPosition = 'CenterScreen'
@@ -605,13 +605,13 @@ function Show-LauncherWindow {
   $band.Padding = New-Object System.Windows.Forms.Padding(16, 12, 16, 12)
   $band.Margin = New-Object System.Windows.Forms.Padding(0)
   $title = New-Object System.Windows.Forms.Label
-  $title.Text = 'VIctory-NVIDIA-RT'; $title.AutoSize = $true
+  $title.Text = 'Winning - HxG Build'; $title.AutoSize = $true
   $title.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 16)
   $title.ForeColor = $green
   $title.Margin = New-Object System.Windows.Forms.Padding(0)
   # The name, and the build's label as a green badge beside it.
   $badge = New-Object System.Windows.Forms.Label
-  $badge.Text = $brand; $badge.AutoSize = $true
+  $badge.Text = 'Xbox Series'; $badge.AutoSize = $true
   $badge.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
   $badge.BackColor = $green; $badge.ForeColor = (New-Rgb 20 22 25)
   $badge.Padding = New-Object System.Windows.Forms.Padding(6, 2, 6, 2)
@@ -1173,7 +1173,7 @@ while ($true) {
   $proc.WaitForExit()
   $code = $proc.ExitCode
   $minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes)
-  Write-Host "VIctory-NVIDIA-RT exited (code $code)." -ForegroundColor Cyan
+  Write-Host "Winning - HxG Build exited (code $code)." -ForegroundColor Cyan
   $howLong = if ($minutes -lt 1) { 'under a minute' } else { "$minutes min" }
   $howEnded = if ($stopped) { 'stopped with Stop game' } elseif ($code -eq 0) { 'closed normally' } else { "ended with code $code" }
   $lastRun = "Last run: $($c.Name), $howLong, $howEnded."
