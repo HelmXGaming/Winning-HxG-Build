@@ -4,7 +4,7 @@ Frame rates of Winning - HxG Build on players' PCs, sent by **Perf Logger** (the
 Rendered fps leave out the first minute of each run (shaders being made); *shown* adds frame generation.
 Build: the release the run was made with; ≈ marks a guess by date, for reports that do not name it.
 
-**10** runs from **5** PCs. Updated by itself when a report comes in.
+**11** runs from **5** PCs. Updated by itself when a report comes in.
 
 ## RTX 4070 Ti SUPER · AMD Ryzen 7 7800X3D 8-Core Processor · 47 GB RAM (desktop)
 
@@ -33,6 +33,7 @@ Build: the release the run was made with; ≈ marks a guess by date, for reports
 
 | Date | Build | Preset | Picture | Rendered fps | Slowest tenth | Shown fps | ms a frame | Where | |
 |---|---|---|---|--:|--:|--:|--:|---|---|
+| 2026-12-04 | [faa1d43](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-faa1d43) | Recommended | Series X, 1440p, no DLSS | **12** | 9.8 | 12 | 85.8 | Helm Build Beta Test | [details](runs/2026-12-04_1428_desktop-amd-radeon-rx-9060-xt_recommended_7b1137.md) |
 | 2026-12-01 | ≈[45aef8c](https://github.com/HelmXGaming/Winning-HxG-Build/releases/tag/nvidia-rt-45aef8c) | Recommended | Series X, 1440p, no DLSS | **11.7** | 9.7 | 11.7 | 85.7 | Jason's House and around the Neighborhood | [details](runs/2026-12-01_0632_desktop-amd-radeon-rx-9060-xt_recommended_3bcec5.md) |
 
 ## RTX 5070 · Intel Core i5-14600K · 32 GB RAM (desktop)
