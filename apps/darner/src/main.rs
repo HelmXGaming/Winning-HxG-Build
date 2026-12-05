@@ -4,6 +4,8 @@
 //! the user's cache directory (outside the repository).
 
 mod census;
+#[cfg(windows)]
+mod discord;
 mod inspect;
 #[cfg(windows)]
 mod nvprofile;
@@ -728,6 +730,7 @@ fn main() -> Result<()> {
             play::load_mfg();
             // Other mods, each in its own place: after MFG's slot, before the title runs.
             play::load_mods();
+            discord::start();
             let console = if ready.series_s { Console::SeriesS } else { Console::SeriesX };
             // Every question is asked and answered: the console goes out of the way.
             play::minimise_console(own_console);
@@ -939,6 +942,9 @@ fn main() -> Result<()> {
             // The mods folder is every path's, not only play's: a script that runs the
             // title directly loads the same DLLs.
             play::load_mods();
+            if execute {
+                discord::start();
+            }
             run::run(&exe, unimplemented, strict, execute, console)
         }
         #[cfg(all(windows, feature = "diagnostics"))]

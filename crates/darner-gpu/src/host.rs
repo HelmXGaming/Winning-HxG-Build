@@ -19043,6 +19043,14 @@ fn chain_flags(tearing: bool) -> DXGI_SWAP_CHAIN_FLAG {
 /// line at the top of the picture (`menu.rs`).
 pub(crate) static METER_FPS_TENTHS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// For Discord's presence (Winning - HxG Build): the frames rendered a second the meter last
+/// counted, and the frames shown for each one rendered (1 without frame generation). `None`
+/// before the first count.
+pub fn presence_fps() -> Option<(f64, u32)> {
+    let tenths = METER_FPS_TENTHS.load(Ordering::Relaxed);
+    (tenths != 0).then(|| (f64::from(tenths) / 10.0, crate::streamline::shown_per_frame()))
+}
+
 /// Logs how even the frames since the last line were: the median, the 95th
 /// and 99th percentile and the longest interval between presents, and how
 /// many took over 50 and over 100 ms (a frame rate of 30 with every frame

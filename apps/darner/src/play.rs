@@ -1212,6 +1212,7 @@ fn players_own(key: &str) -> bool {
         PRELOAD_JOBS,
         "DARNER_FPS_LINE",
         "DARNER_PERF_REPORT",
+        "DARNER_DISCORD",
         "DARNER_HUD_SIDE",
         "DARNER_FULLSCREEN",
         "DARNER_CONTROLS",

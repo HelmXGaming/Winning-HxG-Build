@@ -1104,6 +1104,7 @@ while ($true) {
   if (Test-UseMnk ([string]$c.Controls)) { $sets.DARNER_MNK = '1' }
   if ($c.Reflex -ne 'off') { $sets.DARNER_REFLEX = $c.Reflex }
   $sets.DARNER_PERF_LAUNCHER = '1'
+  $sets.DARNER_DISCORD_STATE = "$($c.Name) preset"
   foreach ($k in $sets.Keys) { $playArgs += @('--set', "$k=$($sets[$k])") }
 
   # The F1 menu's own picture choices would win over this launcher's: dropped, every other F1 choice kept.
