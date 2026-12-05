@@ -1,12 +1,15 @@
 # Winning - HxG Build
 
-**Winning - HxG Build is [Darner](https://git.gtahub.st/TrustNo1/Darner) (v2026.12.04.01) with a performance reporter added.** The program is Darner's, unchanged: its F1 menu, its aspect ratios, its stutter and texture fixes, its play defaults. What this repository adds on top is `Perf Logger`, which turns a run's log into a short report (frame rate median, slowest tenth, where a frame's time goes) and, if you agree, uploads the numbers to the [`perf-reports` branch](https://github.com/HelmXGaming/Winning-HxG-Build/tree/perf-reports) so builds can be compared.
+**Winning - HxG Build is [Darner](https://git.gtahub.st/TrustNo1/Darner) (v2026.12.04.01) with a launcher and a performance reporter added.** The game program is Darner's, unchanged: its F1 menu, its aspect ratios, its stutter and texture fixes, its play defaults. On top of it this repository adds:
+
+- **Winning Launcher** (`Winning Launcher.exe`): a window to pick the game folder and a graphics preset (console, resolution and aspect ratio, DLSS, frame generation, frame cap, Reflex, window, controls), **Export save / Import save** (the same zip as the F1 menu's), Precompile (every shader first, then play) and Play. The window's choices are the command line's, so they win over the picture settings F1 saved earlier; everything else stays Darner's.
+- **Perf Logger**, which turns a run's log into a short report (frame rate median, slowest tenth, where a frame's time goes) and, if you agree, uploads the numbers to the [`perf-reports` branch](https://github.com/HelmXGaming/Winning-HxG-Build/tree/perf-reports) so builds can be compared.
 
 Darner is free software under the GPL-3.0-or-later, and so is this: the source here is Darner's, with our additions. Darner's authors and contributors are in [CREDITS.md](CREDITS.md). The earlier builds of this repository (a different base, the `nvidia-rt` branch) stay available there.
 
-**To play:** put `darner.exe` into the folder of your own dump of the game, next to `game_scarlett_master.exe`, and start it. The first start makes every shader first (it says so, and takes a while). Settings are in the F1 menu.
+**To play:** run `Winning Launcher.exe`, choose your own dump of the game's folder (the one with `game_scarlett_master.exe`) and a preset, and press Play. The first start makes every shader first (it says so, and takes a while). Or skip the launcher: put `darner.exe` into the game folder and start it; settings are in the F1 menu.
 
-**To send a performance report:** start `Perf Logger.cmd` before the game; it waits for the run, follows it, and when the game closes shows the numbers and asks before uploading. `Perf Logger.cmd -Latest` reports on the last run, `-NoUpload` keeps it on your PC. What is sent: numbers, the names of your hardware, Windows' build and the run's settings; no log text, no folder paths, no user name.
+**To send a performance report:** switch "Performance report" on in the launcher: after the run it shows the numbers and asks before uploading. Without the launcher, start `Perf Logger.cmd` before the game (`-Latest` reports on the last run, `-NoUpload` keeps it on your PC). What is sent: numbers, the names of your hardware, Windows' build and the run's settings; no log text, no folder paths, no user name.
 
 Darner's own README follows.
 
