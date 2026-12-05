@@ -292,7 +292,7 @@ fn page_of(var: &str) -> &'static str {
         "DARNER_INPLACE_VIEW" | "DARNER_VRAM_BUDGET_MB" | "DARNER_SOFT_VIEWS" | "DARNER_TEXTURE_NO_WAIT"
         | "DARNER_TEXTURE_QUALITY" | "DARNER_WC_NO_BACK" => "memory",
         FRAMEGEN | "DARNER_MENU_FG_TYPE" | "DARNER_MOVIE_GATE" | MFG | FORCE_MFG => "framegen",
-        "DARNER_ADVISOR" | "DARNER_FPS_LINE" | HUD_SIDE | "DARNER_FULLSCREEN" | "DARNER_HDR" | LANGUAGE | "DARNER_SKIP_BINK" => "display",
+        "DARNER_ADVISOR" | "DARNER_FPS_LINE" | "DARNER_PERF_REPORT" | HUD_SIDE | "DARNER_FULLSCREEN" | "DARNER_HDR" | LANGUAGE | "DARNER_SKIP_BINK" => "display",
         v if v == "DARNER_PANEL" || v.starts_with("DARNER_PANEL_") => "stats",
         "DARNER_CONTROLS" | "DARNER_MOUSE_CAPTURE" | "DARNER_MNK" | BINDS | "DARNER_VEHICLE_AUTO_CENTER"
         | "DARNER_IME_ENGLISH" | "DARNER_KEY_STICK_MENU" => "controls",
@@ -620,6 +620,8 @@ const ITEMS: &[Item] = &[
     Item { var: "DARNER_MENU_FPS", label: "menu.setting.frame_rate_cap", values: &[("1000", "menu.value.none"), ("120", "120"), ("60", "60"), ("30", "menu.option.frame_rate_cap.30")], live: false },
     Item { var: REFLEX, label: "menu.setting.reflex", values: &[("", "menu.value.off"), ("on", "menu.value.on"), ("boost", "menu.option.reflex.boost")], live: false },
     Item { var: "DARNER_FPS_LINE", label: "menu.setting.fps_hud", values: &[("1", "menu.value.on"), ("0", "menu.value.off")], live: true },
+    // Winning - HxG Build: the performance report (`Perf Logger.ps1` beside darner.exe), the launcher's switch.
+    Item { var: "DARNER_PERF_REPORT", label: "menu.setting.perf_report", values: &[("1", "menu.value.on"), ("0", "menu.value.off")], live: false },
     Item { var: HUD_SIDE, label: "menu.setting.hud_position", values: &[("left", "menu.option.hud_position.left"), ("right", "menu.option.hud_position.right"), ("bottom-left", "menu.option.hud_position.bottom_left"), ("bottom-right", "menu.option.hud_position.bottom_right")], live: true },
     Item { var: LANGUAGE, label: "menu.setting.interface_language", values: &[("auto", "menu.language.system")], live: false },
     // The logos and intro movies at the start (darner-hle bink.rs; bound at start only).
@@ -866,6 +868,11 @@ fn about_item(var: &str) -> [&'static str; 3] {
             "menu.setting.fps_hud.help.1",
             "menu.setting.fps_hud.help.2",
             "",
+        ],
+        "DARNER_PERF_REPORT" => [
+            "menu.setting.perf_report.help.1",
+            "menu.setting.perf_report.help.2",
+            "menu.setting.perf_report.help.3",
         ],
         HUD_SIDE => [
             "menu.setting.hud_position.help.1",

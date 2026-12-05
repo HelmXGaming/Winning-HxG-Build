@@ -653,6 +653,33 @@ pub(crate) fn print_defaults() {
     }
 }
 
+/// Winning - HxG Build: the performance report. With `Perf Logger.ps1` beside this program and the
+/// switch not `0` (F1's PERFORMANCE REPORT; the launcher, which makes its own report, sets
+/// `DARNER_PERF_LAUNCHER`), the logger is started in a console of its own before the log exists: it waits
+/// for the run's log, follows it, and when the game ends shows the numbers and asks before sending them.
+#[cfg(windows)]
+pub(crate) fn start_perf_logger() {
+    use std::os::windows::process::CommandExt;
+    if std::env::var("DARNER_PERF_REPORT").is_ok_and(|v| v.trim() == "0") || std::env::var_os("DARNER_PERF_LAUNCHER").is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(script) = exe.parent().map(|dir| dir.join("Perf Logger.ps1")).filter(|p| p.is_file()) else { return };
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    let started = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .arg("-NoPause")
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn();
+    if let Err(e) = started {
+        eprintln!("The performance report could not be started: {e}");
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn start_perf_logger() {}
+
 pub(crate) fn explain_preload() {
     println!();
     for key in [
@@ -1184,6 +1211,7 @@ fn players_own(key: &str) -> bool {
         UPDATE_CHECK,
         PRELOAD_JOBS,
         "DARNER_FPS_LINE",
+        "DARNER_PERF_REPORT",
         "DARNER_HUD_SIDE",
         "DARNER_FULLSCREEN",
         "DARNER_CONTROLS",

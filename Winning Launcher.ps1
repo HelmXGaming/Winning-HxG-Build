@@ -202,8 +202,20 @@ function Get-ResMap([string]$res) {
 
 $c = Limit-ToCard (Read-Last)
 # The performance report after each run (`Perf Logger.ps1`, beside this script): on while this file says so.
-$perfAuto = Join-Any (Join-Any $home2 'perf') 'after-each-run.txt'
-$perfOn = (Test-Path -LiteralPath $perfAuto) -and ((Get-Content -LiteralPath $perfAuto -Raw) -match 'on')
+# The performance report switch is F1's PERFORMANCE REPORT (DARNER_PERF_REPORT in darner-settings.txt): on unless 0.
+$menuFile = Join-Any $home2 'darner-settings.txt'
+function Get-MenuSetting([string]$key) {
+  if (-not (Test-Path -LiteralPath $menuFile)) { return $null }
+  $m = Get-Content -LiteralPath $menuFile | Where-Object { $_ -like "$key=*" } | Select-Object -Last 1
+  if ($m) { $m.Substring($key.Length + 1) } else { $null }
+}
+function Set-MenuSetting([string]$key, [string]$value) {
+  New-Item -ItemType Directory -Force $home2 | Out-Null
+  $lines = @(); if (Test-Path -LiteralPath $menuFile) { $lines = @(Get-Content -LiteralPath $menuFile) }
+  $kept = @($lines | Where-Object { $_ -notlike "$key=*" })
+  Set-Content -LiteralPath $menuFile -Value ($kept + "$key=$value") -Encoding ascii
+}
+$perfOn = (Get-MenuSetting 'DARNER_PERF_REPORT') -ne '0'
 
 # ---- the folder picker: Windows' own (Explorer's) folder dialog ----
 try {
@@ -1042,8 +1054,7 @@ $lastRun = ''
 while ($true) {
   $picked = Show-LauncherWindow
   if ($picked.Perf -ne $perfOn -and -not $DryRun) {
-    New-Item -ItemType Directory -Force -Path (Split-Path $perfAuto) | Out-Null
-    Set-Content -LiteralPath $perfAuto -Value $(if ($picked.Perf) { 'on' } else { 'off' })
+    Set-MenuSetting 'DARNER_PERF_REPORT' $(if ($picked.Perf) { '1' } else { '0' })
   }
   $perfOn = $picked.Perf
   if ($picked.Action -notin 'play', 'warm') { break }
@@ -1092,10 +1103,10 @@ while ($true) {
   # Keyboard and mouse: F1's MOUSE AND KEYBOARD (the mouse moves the camera, aims and shoots); a controller: not.
   if (Test-UseMnk ([string]$c.Controls)) { $sets.DARNER_MNK = '1' }
   if ($c.Reflex -ne 'off') { $sets.DARNER_REFLEX = $c.Reflex }
+  $sets.DARNER_PERF_LAUNCHER = '1'
   foreach ($k in $sets.Keys) { $playArgs += @('--set', "$k=$($sets[$k])") }
 
   # The F1 menu's own picture choices would win over this launcher's: dropped, every other F1 choice kept.
-  $menuFile = Join-Any $home2 'darner-settings.txt'
   if (Test-Path -LiteralPath $menuFile) {
     $drop = '^(DARNER_MENU_(RES|S_RES|DLSS|FRAMEGEN|FPS|CONSOLE|PRESET|AUTO)|DARNER_ASPECT|DARNER_FULLSCREEN|DARNER_REFLEX|DARNER_MNK|DARNER_CONTROLS)='
     (Get-Content -LiteralPath $menuFile) | Where-Object { $_ -notmatch $drop } | Set-Content -LiteralPath $menuFile -Encoding ascii
