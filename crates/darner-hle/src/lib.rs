@@ -37,6 +37,9 @@ pub use darner_gpu::frame::decline_coupled_interval;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use darner_gpu::frame_phase;
 pub use darner_gpu::frames_begun;
+/// Discord's presence (Winning - HxG Build): the frames rendered a second, and shown for each one.
+#[cfg(windows)]
+pub use darner_gpu::presence_fps;
 #[cfg(windows)]
 pub use darner_gpu::cpu_mirror_files;
 

@@ -110,7 +110,7 @@ pub fn start() {
     let _ = std::thread::Builder::new().name("darner-discord".into()).spawn(move || {
         let mut n = 0u32;
         loop {
-            let now = |n| activity(pid, started, &image, &state_text(darner_gpu::presence_fps()), &hover, n);
+            let now = |n| activity(pid, started, &image, &state_text(darner_hle::presence_fps()), &hover, n);
             // Held while it answers; looked for again if Discord was closed or is started later.
             if let Some(mut pipe) = connect(&application, &now(n)) {
                 eprintln!("Discord Rich Presence set (application {application})");
